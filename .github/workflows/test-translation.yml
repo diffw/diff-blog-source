@@ -36,20 +36,32 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/openai-auto-translate-all-languages'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - name: Checkout the exact deployed translator
+      - name: Checkout the exact reviewed fix
         uses: actions/checkout@v4
         with:
-          ref: 9067bb8ef6e8d7a9139200b69c0dbd8f851f5e6e
+          ref: ac3e20a7c05de6017a0027475a7aa3e4048bdcd8
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install deployed dependencies
         run: pip install -r scripts/requirements.txt
-      - name: Translate temporary post and page with real OpenAI
+      - name: Restore immutable first-run translation evidence
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16107564334
+          run-id: 47930787124
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/live-translation-seed
+      - name: Retry untranslated French page with real OpenAI
         env:
           OPENAI_API_KEY: ${{ secrets.BLOG_TRANSLATOR }}
-          EXPECTED_SOURCE_SHA: 9067bb8ef6e8d7a9139200b69c0dbd8f851f5e6e
+          EXPECTED_SOURCE_SHA: ac3e20a7c05de6017a0027475a7aa3e4048bdcd8
+          LIVE_TEST_SEED: ${{ runner.temp }}/live-translation-seed
           LIVE_TEST_DIR: ${{ runner.temp }}/live-translation-acceptance
         run: |
           python - <<'PY'
@@ -63,8 +75,9 @@ jobs:
           import sys
           from pathlib import Path
 
-          production_sha = os.environ["EXPECTED_SOURCE_SHA"]
-          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == production_sha
+          tested_sha = os.environ["EXPECTED_SOURCE_SHA"]
+          deployed_sha = "9067bb8ef6e8d7a9139200b69c0dbd8f851f5e6e"
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == tested_sha
           repo_before = subprocess.check_output(["git", "status", "--porcelain"], text=True)
           base = Path(os.environ["LIVE_TEST_DIR"]).resolve()
           fixtures = base / "fixtures"
@@ -78,23 +91,14 @@ jobs:
           (fixtures / ".blog-syncignore").write_text("", encoding="utf-8")
           post = fixtures / "acceptance-post.md"
           page = fixtures / "pages" / "acceptance-page.md"
-          post.write_text(
-              "---\ntitle: 四语自动翻译验收文章\ndate: 2026-12-07T09:00:00-06:00\n"
-              "draft: false\ntags: [AI, 设计]\ntranslationKey: live-acceptance-post\n---\n"
-              "## 测试内容\n\n"
-              "这是一篇用于验证发布流程的临时测试文章，不会发布到网站。"
-              "测试中保留 3 个数字：10、20、30。\n\n"
-              "- 保留[测试链接](https://example.com/translation-acceptance)。\n"
-              "- 保留行内代码：\u0060status = 1\u0060。\n", encoding="utf-8")
-          page.write_text(
-              "---\ntitle: 四语自动翻译验收页面\ndraft: false\ntags: [设计]\n"
-              "summary: 了解[测试流程](https://example.com/page-summary)。\n"
-              "description: 这是一个隔离环境中的页面翻译测试。\n"
-              "eyebrow: Now\nlinkTitle: 测试页面\n"
-              "translationKey: live-acceptance-page\n"
-              "aliases: [/must-not-be-published/]\nurl: /must-not-be-published/\nlang: zh-cn\n---\n"
-              "这是一份临时测试页面，用于检查页面正文和简介的翻译。\n\n"
-              "[查看测试说明](https://example.com/page-translation-acceptance)。\n", encoding="utf-8")
+          seed = Path(os.environ["LIVE_TEST_SEED"]).resolve()
+          expected_seed_hashes = {'acceptance-post.fr.md': 'cc34239d3572a3277019ce4076e3d5607a4de3bab25db410a35660f7d7aababd', 'acceptance-post.en.md': 'c41ae507430b3715778c0d49b881add0044649b013c3e48fd0402e904c31266c', 'acceptance-post.md': '443d4458bbe21a14d8ec15c97d8a1ed002ad2dea37545ed8919131d7af1498f9', 'acceptance-post.de.md': '227a9dc9103cc667f9d4a22dd6913bf50cb2832053877719d237e2e57d4fa47b', 'acceptance-post.ko.md': '8edee6f555ff7e78ecd8c5719f179d8bec8e4278c95dc30d996d0ab295fa10a7', 'pages/acceptance-page.de.md': '55c372d71fb98b54eb63cfd97880fc49d43f447cefed74de69ce6c61e8d1f0df', 'pages/acceptance-page.md': '75c441cc6209ee0c8ffb7e8f62c29bbb65d64ae7fdbbc11bbe7d77b8025431ff', 'pages/acceptance-page.en.md': '0b8a2678c2e711aa36122dce8d1b8d50a05a39c50a1423fca4ba5dfa049cad39', 'pages/acceptance-page.fr.md': '2b7d9ee36ca6a0ec4d8d82f2e6420022a27bb848e54e647336aa9cf527480aa5', 'pages/acceptance-page.ko.md': '4d402285ed0278d3d44ff36d23eead152fb22db7dc1f4df544537d970cbe6d60'}
+          for name, expected_hash in expected_seed_hashes.items():
+              original = seed / name
+              assert hashlib.sha256(original.read_bytes()).hexdigest() == expected_hash, name
+              target = fixtures / name
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(original, target)
           sources = [post, page]
           originals = {p: p.read_bytes() for p in sources}
           sys.path.insert(0, str(fixtures / "scripts"))
@@ -121,8 +125,8 @@ jobs:
                   assert str(self.base_url) == "https://api.openai.com/v1/", "Unexpected API endpoint"
                   real_create = self.chat.completions.create
                   def metered_create(*args, **kwargs):
-                      if len(calls) >= 16:
-                          raise RuntimeError("Live acceptance request cap reached (16)")
+                      if len(calls) >= 4:
+                          raise RuntimeError("Live acceptance request cap reached (4)")
                       item = {"requested_model": kwargs.get("model"), "outcome": "pending"}
                       calls.append(item)
                       try:
@@ -142,7 +146,16 @@ jobs:
                   self.chat.completions.create = metered_create
           openai.OpenAI = MeteredOpenAI
 
-          report = {"production_sha": production_sha, "fixture_only": True, "requests": calls, "outputs": []}
+          outputs = [translate.translation_path_for(source, lang)
+                     for source in sources for lang in translate.TARGET_LANGUAGES]
+          original_outputs = {p: p.read_bytes() for p in outputs}
+          expected_changed = fixtures / "pages" / "acceptance-page.fr.md"
+          stale = [translate.translation_path_for(source, lang)
+                   for source in sources for lang in translate.TARGET_LANGUAGES
+                   if translate.needs_translation(translate.parse_doc(source), translate.translation_path_for(source, lang))[0]]
+          assert stale == [expected_changed], "Only the untranslated French page should be stale"
+          report = {"deployed_sha": deployed_sha, "tested_sha": tested_sha, "seed_run_id": 47930787124,
+                    "fixture_only": True, "requests": calls, "outputs": []}
           failed = False
           try:
               changed = "acceptance-post.md\npages/acceptance-page.md"
@@ -152,6 +165,10 @@ jobs:
               outputs = [translate.translation_path_for(source, lang)
                          for source in sources for lang in translate.TARGET_LANGUAGES]
               assert len(outputs) == 8 and all(p.exists() for p in outputs)
+              changed_outputs = [p for p in outputs if p.read_bytes() != original_outputs[p]]
+              assert changed_outputs == [expected_changed], "Valid cached translations must remain byte-identical"
+              assert 1 <= len(calls) <= 4, "The repair must call real OpenAI, within its request cap"
+              report["updated_outputs"] = [str(p.relative_to(fixtures)) for p in changed_outputs]
               for source in sources:
                   source_doc = translate.parse_doc(source)
                   for lang in translate.TARGET_LANGUAGES:
@@ -172,6 +189,15 @@ jobs:
                               assert doc.front_matter[key] and doc.front_matter[key] != source_doc.front_matter[key]
                       else:
                           assert "date: 2026-12-07T09:00:00-06:00\n" in output.read_text()
+                      for original_value, translated_value in [
+                          (source_doc.body.decode("utf-8"), doc.body.decode("utf-8")),
+                          *[(str(source_doc.front_matter[k]), str(doc.front_matter[k]))
+                            for k in translate.VISIBLE_FIELDS if k in source_doc.front_matter],
+                      ]:
+                          original_structure = l10n.structure(original_value)
+                          translated_structure = l10n.structure(translated_value)
+                          assert all(original_structure[k] == translated_structure[k]
+                                     for k in l10n.EXACT_STRUCTURE_KEYS), str(output)
                       if lang != "en":
                           checked = l10n.check_file(output, l10n.load_glossary())
                           assert not checked.errors, checked.errors
@@ -194,7 +220,8 @@ jobs:
               report["checks"] = {
                   "eight_translations": "pass", "page_metadata": "pass",
                   "source_preservation": "pass", "structure_and_urls": "pass",
-                  "second_run_cache": "pass", "production_checkout_unchanged": "pass",
+                  "second_run_cache": "pass", "fix_checkout_unchanged": "pass",
+                  "only_bad_french_page_refreshed": "pass",
               }
               report["status"] = "pass"
           except Exception as exc:
@@ -220,7 +247,7 @@ jobs:
                           shutil.copy2(path, target)
               (artifacts / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
               print(json.dumps({k: report[k] for k in
-                  ("status", "production_sha", "api_requests", "successful_responses", "token_usage")},
+                  ("status", "deployed_sha", "tested_sha", "api_requests", "successful_responses", "token_usage")},
                   ensure_ascii=False, indent=2))
               print("SECOND_RUN_API_CALLS", report.get("second_run_api_calls", "not reached"))
           sys.exit(1 if failed else 0)
