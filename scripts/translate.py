@@ -52,6 +52,11 @@ SCAN_DIRS = [REPO_ROOT, REPO_ROOT / "pages"]
 SYNCIGNORE_PATH = REPO_ROOT / ".blog-syncignore"
 TARGET_LANGUAGES = ("en", "ko", "de", "fr")
 VISIBLE_FIELDS = ("summary", "description", "eyebrow", "linkTitle")
+METADATA_TRANSLATION_RULE = (
+    "Translate all Chinese prose in title and visible frontmatter, including Markdown link labels; "
+    "preserve only link destinations and code verbatim. Never copy an entire Chinese field unchanged. "
+    "Use idiomatic target-language titles and punctuation. "
+)
 
 OPENAI_MODEL = "gpt-4o"
 OPENAI_FALLBACK_MODEL = "gpt-4o-mini"  # used if OPENAI_MODEL fails on a file
@@ -531,7 +536,7 @@ def translation_prompt(lang: str, *, chunk: bool = False) -> str:
         base = CHUNK_SYSTEM_PROMPT if chunk else SYSTEM_PROMPT
         return base + "\nUse natural adult conversational B2 English. Preserve all meaning and nuance.\n" + (
             "Return the JSON body field only." if chunk else
-            "Return one translated tag per source tag in source order (do not deduplicate; the writer handles that). Also return fields containing summary, description, eyebrow and linkTitle: translate the supplied visible frontmatter; use empty strings for absent fields. Keep eyebrow Now as Now."
+            METADATA_TRANSLATION_RULE + "Return one translated tag per source tag in source order (do not deduplicate; the writer handles that). Also return fields containing summary, description, eyebrow and linkTitle: translate the supplied visible frontmatter; use empty strings for absent fields. Keep eyebrow Now as Now."
         )
     import l10n
     glossary = l10n.load_glossary()
@@ -559,7 +564,7 @@ def translation_prompt(lang: str, *, chunk: bool = False) -> str:
         + json.dumps(terms, ensure_ascii=False) + "\n"
         + ("Return ONLY JSON {body: string} for this chunk, with no framing. Preserve paragraph boundaries."
            if chunk else
-           "Return ONLY JSON with title, body, tags, slug and fields. Translate title and body fully. "
+           METADATA_TRANSLATION_RULE + "Return ONLY JSON with title, body, tags, slug and fields. Translate title and body fully. "
            "Return one translated tag per source tag, in source order. Slug must be ASCII kebab-case. "
            "In fields translate supplied summary, description, eyebrow and linkTitle; return empty strings for absent fields. Keep eyebrow Now as Now.")
     )
@@ -802,6 +807,44 @@ def metadata_sha256(doc: ParsedDoc) -> str:
     ).hexdigest()
 
 
+def untranslated_metadata_fields(source: dict, translated: dict) -> list[str]:
+    """Detect copied Chinese prose without flagging preserved code/URL literals."""
+    import l10n
+
+    def prose(value) -> str:
+        text = l10n.strip_code(str(value or ""))
+        text = re.sub(r"(?<![\\`])(`+)(?!`)(.+?)(?<!`)\1(?!`)", "", text, flags=re.DOTALL)
+        # Remove destinations, retaining labels/alt text. A first-')' regex
+        # would misread valid paths such as /版本(v2)/资料/ as visible prose.
+        parts, cursor = [], 0
+        for opening in re.finditer(r"(?<!\\)\]\(", text):
+            if opening.start() < cursor:
+                continue
+            depth, end = 1, opening.end()
+            while end < len(text) and depth:
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                if text[end] == "(":
+                    depth += 1
+                elif text[end] == ")":
+                    depth -= 1
+                end += 1
+            if depth == 0:
+                parts.append(text[cursor:opening.end() - 1])
+                cursor = end
+        text = "".join(parts) + text[cursor:]
+        text = re.sub(r"https?://[^\s)<>]+", "", text)
+        return re.sub(r"\s+", "", text)
+
+    copied = []
+    for key in ("title", *VISIBLE_FIELDS):
+        original = prose(source.get(key))
+        if l10n.HAN_RE.search(original) and original == prose(translated.get(key)):
+            copied.append(key)
+    return copied
+
+
 def needs_translation(source_doc: ParsedDoc, output: Path, *, refresh_legacy: bool = False) -> tuple[bool, str]:
     if not output.exists():
         return True, "no output yet"
@@ -816,6 +859,9 @@ def needs_translation(source_doc: ParsedDoc, output: Path, *, refresh_legacy: bo
     if old_metadata is not None:
         if old_metadata != metadata_sha256(source_doc):
             return True, "source metadata changed"
+        copied = untranslated_metadata_fields(source_doc.front_matter, translated.front_matter)
+        if copied:
+            return True, "untranslated Chinese metadata: " + ", ".join(copied)
     elif refresh_legacy:
         # A real source push may change only the title/summary/date. Legacy
         # body-only hashes cannot prove those values are still current.
@@ -972,6 +1018,9 @@ def prepare_output(source: Path, doc: ParsedDoc, output: Path, lang: str, result
             translated_structure = l10n.structure(fields[key])
             if any(source_structure[k] != translated_structure[k] for k in l10n.EXACT_STRUCTURE_KEYS):
                 raise ValueError(f"translated {key} changed Markdown structure, code or URLs")
+    copied = untranslated_metadata_fields(doc.front_matter, {**fields, "title": title})
+    if copied:
+        raise ValueError("untranslated Chinese metadata: " + ", ".join(copied))
 
     existing = parse_doc(output) if output.exists() else None
     if source.parent.name == "pages":
