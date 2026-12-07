@@ -1,0 +1,171 @@
+# ko / de / fr 术语表。规范见 TRANSLATION_GUIDE.md。
+# needs-human-review：以下选择是首批约定，母语自然度仍需人工确认。
+
+site:
+  title:
+    ko: Diff의 나그네 일기
+    de: Diffs Pilgertagebuch
+    fr: Carnet de pèlerin de Diff
+  description:
+    ko: 신앙, 디자인, 가족, 일에 대한 생각을 기록합니다.
+    de: Gedanken über Glauben, Design, Familie und Arbeit.
+    fr: Notes sur la foi, le design, la famille et le travail.
+
+# 核心术语：zh -> {ko, de, fr}
+terms:
+  客旅: {ko: 나그네, de: Pilger, fr: pèlerin, note: "圣经语境（来 11:13 等）可用 ko 외국인과 나그네 / de Fremdlinge und Pilger / fr étrangers et voyageurs"}
+  客旅日记: {ko: 나그네 일기, de: Pilgertagebuch, fr: Carnet de pèlerin}
+  上帝 / 神: {ko: 하나님, de: Gott, fr: Dieu}
+  主: {ko: 주님, de: der Herr, fr: le Seigneur}
+  耶稣: {ko: 예수님, de: Jesus, fr: Jésus}
+  基督: {ko: 그리스도, de: Christus, fr: le Christ}
+  圣灵: {ko: 성령, de: der Heilige Geist, fr: le Saint-Esprit}
+  天家: {ko: 하늘 본향, de: die himmlische Heimat, fr: la patrie céleste}
+  永恒: {ko: 영원, de: die Ewigkeit, fr: l'éternité}
+  基督信仰: {ko: 기독교 신앙, de: der christliche Glaube, fr: la foi chrétienne}
+  信仰: {ko: 신앙, de: Glaube, fr: foi}
+  教会: {ko: 교회, de: Gemeinde, fr: Église / église, note: "指具体聚会群体用 de Gemeinde；fr 指普世教会大写 Église，指某个地方教会小写 église"}
+  家庭教会: {ko: 가정교회, de: Hauskirche, fr: Église de maison}
+  弟兄姐妹: {ko: 형제자매, de: Brüder und Schwestern, fr: frères et sœurs}
+  祷告: {ko: 기도, de: Gebet / beten, fr: prière / prier}
+  祷告会: {ko: 기도회, de: Gebetstreffen, fr: réunion de prière}
+  灵修: {ko: 경건의 시간, de: Stille Zeit, fr: temps de méditation personnelle}
+  灵修笔记: {ko: 묵상 노트, de: Andachtsnotizen, fr: Notes de méditation}
+  恩典: {ko: 은혜, de: Gnade, fr: grâce}
+  感恩: {ko: 감사, de: Dankbarkeit / danken, fr: reconnaissance / rendre grâce}
+  上帝的带领: {ko: 하나님의 인도하심, de: Gottes Führung, fr: la direction de Dieu}
+  感谢上帝 / 感谢神: {ko: 하나님께 감사드린다, de: Ich danke Gott, fr: Je remercie Dieu / Merci à Dieu, note: "de 不用 Gott sei Dank（德语日常口头禅，会弱化信仰表达）；fr 不用 Dieu merci（同理）"}
+  感谢主: {ko: 주님께 감사드린다, de: Ich danke dem Herrn, fr: Je remercie le Seigneur, note: "原文写「主」就译成 Lord 一类（주님 / Herr / Seigneur），不要改成「上帝」；原文写「上帝/神」才用 하나님 / Gott / Dieu"}
+  感恩题目: {ko: 감사 제목, de: Dankesliste, fr: sujets de reconnaissance}
+  见证: {ko: 간증, de: Zeugnis, fr: témoignage}
+  受洗: {ko: 세례, de: Taufe, fr: baptême}
+  讲道: {ko: 설교, de: Predigt, fr: prédication}
+  牧师: {ko: 목사, de: Pastor, fr: pasteur}
+  赞美诗: {ko: 찬송가, de: Kirchenlieder, fr: cantiques}
+  称义: {ko: 칭의, de: Rechtfertigung, fr: justification}
+  重生: {ko: 거듭남, de: Wiedergeburt, fr: nouvelle naissance}
+  救恩: {ko: 구원, de: Heil / Errettung, fr: salut}
+  罪: {ko: 죄, de: Sünde, fr: péché}
+  章伯斯: {ko: 오스왈드 챔버스, de: Oswald Chambers, fr: Oswald Chambers}
+  竭诚为主: {ko: 주님은 나의 최고봉, de: "My Utmost for His Highest", fr: "My Utmost for His Highest", note: "Chambers 灵修书；de/fr 用英文原书名（斜体），不猜测译本书名"}
+  # 工作 / 设计 / 科技
+  独立开发者: {ko: 인디 개발자, de: Indie-Entwickler, fr: développeur indépendant}
+  一人公司 / OPC: {ko: 1인 회사(OPC), de: Ein-Personen-Unternehmen (OPC), fr: entreprise individuelle (OPC)}
+  设计师: {ko: 디자이너, de: Designer, fr: designer}
+  设计总监: {ko: 디자인 디렉터, de: Design Director, fr: directeur du design}
+  产品经理 / PM: {ko: PM, de: PM, fr: PM}
+  老板: {ko: 사장 / 대표, de: Chef, fr: patron}
+  创业: {ko: 창업, de: Gründung / Start-up, fr: création d'entreprise / start-up}
+  期权: {ko: 스톡옵션, de: Aktienoptionen, fr: stock-options}
+  上市 / IPO: {ko: 상장(IPO), de: Börsengang (IPO), fr: introduction en Bourse (IPO)}
+  纳斯达克: {ko: 나스닥, de: NASDAQ, fr: NASDAQ}
+  纽交所: {ko: 뉴욕증권거래소, de: NYSE, fr: NYSE}
+  AI 编程 / Vibe Coding: {ko: AI 코딩 / 바이브 코딩, de: KI-Programmierung / Vibe Coding, fr: codage avec l'IA / vibe coding}
+  AI: {ko: AI, de: KI, fr: IA}
+  App: {ko: 앱, de: App, fr: app}
+  # 平台 / 品牌
+  流利说: {ko: Liulishuo, de: Liulishuo, fr: Liulishuo}
+  阿里云: {ko: 알리바바 클라우드, de: Alibaba Cloud, fr: Alibaba Cloud}
+  微博: {ko: 웨이보, de: Weibo, fr: Weibo}
+  微信: {ko: 위챗, de: WeChat, fr: WeChat}
+  公众号: {ko: 위챗 공식 계정, de: WeChat-Kanal, fr: compte WeChat officiel}
+  知乎: {ko: 즈후, de: Zhihu, fr: Zhihu}
+  微博急简: {ko: Weibo Jijian, de: Weibo Jijian, fr: Weibo Jijian}
+  # 地点 / 视角
+  国内: {ko: 중국(에서), de: in China, fr: en Chine, note: "作者身在美国，国内=中国，不译成本国"}
+  国外 / 出国: {ko: 해외 / 중국을 떠나, de: im Ausland / ins Ausland gehen, fr: à l'étranger / partir à l'étranger}
+  回国: {ko: 중국으로 돌아가다, de: nach China zurückkehren, fr: rentrer en Chine}
+  老家: {ko: 고향, de: Heimatort / Heimat, fr: chez nous / la maison familiale, note: "老家≠出生地：作者生于长沙。不得用 natal/natale/Geburtsort/출생지 断言出生地，除非原文明说出生"}
+  码农: {ko: 코딩 일꾼 / 코더, de: Coder, fr: codeurs, note: "程序员的轻松自嘲俗称；不用粗俗或贬低的词（如 fr pisseurs de code）"}
+  领导（称呼上级）: {ko: 상사（叙述里点明关系，引语内不补具体职级如 팀장님）, de: Chef / Vorgesetzter, fr: chef / supérieur}
+  长沙: {ko: 창사, de: Changsha, fr: Changsha}
+  杭州: {ko: 항저우, de: Hangzhou, fr: Hangzhou}
+  上海: {ko: 상하이, de: Shanghai, fr: Shanghai}
+  徐州: {ko: 쉬저우, de: Xuzhou, fr: Xuzhou}
+  达拉斯: {ko: 댈러스, de: Dallas, fr: Dallas}
+  德州: {ko: 텍사스, de: Texas, fr: Texas}
+  洛杉矶: {ko: 로스앤젤레스, de: Los Angeles, fr: Los Angeles}
+  # 家人
+  延冰: {ko: 옌빙, de: Yanbing, fr: Yanbing}
+  Linda: {ko: 린다, de: Linda, fr: Linda}
+  安然: {ko: 안란, de: Anran, fr: Anran}
+  以琳: {ko: 엘림, de: Elim, fr: Elim, note: "以琳是 2009/2010 年出生的大女儿（原文《女儿，以琳》《吃东西的Elim》；名字取自出 15:27 的地名以琳 Elim，ko 개역개정 엘림）。不是小女儿；不要写成 Eather / Linda。是否与 Linda 同一人待作者确认，译文不合并"}
+  Esther / Eather: {ko: 에스더, de: 照原文拼写, fr: 照原文拼写, note: "2023 年出生的小女儿。2023 原文写 Esther，感恩 2025 写 Eather，de/fr 按各篇原文拼写照抄，ko 都写 에스더；拼写差异待作者确认"}
+
+# 标签映射：中文原标签 -> {ko, de, fr}。新标签出现时先补这里再翻译。
+tags:
+  基督信仰: {ko: 기독교 신앙, de: Christlicher Glaube, fr: Foi chrétienne}
+  感想: {ko: 단상, de: Gedanken, fr: Réflexions}
+  灵修笔记: {ko: 묵상 노트, de: Andachtsnotizen, fr: Notes de méditation}
+  设计: {ko: 디자인, de: Design, fr: Design}
+  Design: {ko: 디자인, de: Design, fr: Design}
+  design: {ko: 디자인, de: Design, fr: Design}
+  设计师成长: {ko: 디자이너 성장, de: Wachstum als Designer, fr: Grandir comme designer}
+  读书笔记: {ko: 독서 노트, de: Lesenotizen, fr: Notes de lecture}
+  北美漂流记: {ko: 북미 표류기, de: Unterwegs in Nordamerika, fr: Chroniques d'Amérique du Nord}
+  AI: {ko: AI, de: KI, fr: IA}
+  职场: {ko: 직장, de: Arbeitsleben, fr: Vie professionnelle}
+  Life: {ko: 삶, de: Leben, fr: Vie}
+  祷告: {ko: 기도, de: Gebet, fr: Prière}
+  杭州: {ko: 항저우, de: Hangzhou, fr: Hangzhou}
+  生命中的人: {ko: 내 삶의 사람들, de: Menschen in meinem Leben, fr: Les gens de ma vie}
+  感恩题目: {ko: 감사 제목, de: Dankesliste, fr: Sujets de reconnaissance}
+  婚姻: {ko: 결혼, de: Ehe, fr: Mariage}
+  亲子关系: {ko: 부모와 자녀, de: Eltern und Kinder, fr: Parents et enfants}
+  长沙: {ko: 창사, de: Changsha, fr: Changsha}
+  画画: {ko: 그림, de: Zeichnen, fr: Dessin}
+  Growth: {ko: 성장, de: Wachstum, fr: Grandir}
+  创业: {ko: 창업, de: Gründen, fr: Entrepreneuriat}
+  家: {ko: 집, de: Zuhause, fr: Foyer}
+  孩子教育: {ko: 자녀 교육, de: Kindererziehung, fr: Éducation des enfants}
+  亲子教育: {ko: 자녀 교육, de: Kindererziehung, fr: Éducation des enfants}
+  亲子: {ko: 육아, de: Elternsein, fr: Parentalité}
+  女儿: {ko: 딸, de: Tochter, fr: Fille}
+  投资: {ko: 투자, de: Investieren, fr: Investissement}
+  Invest: {ko: 투자, de: Investieren, fr: Investissement}
+  流利说: {ko: Liulishuo, de: Liulishuo, fr: Liulishuo}
+  愤青体质: {ko: 분노한 청년 기질, de: Zorniger junger Mann, fr: Jeune révolté}
+  我的故事: {ko: 나의 이야기, de: Meine Geschichte, fr: Mon histoire}
+  爱: {ko: 사랑, de: Liebe, fr: Amour}
+  love: {ko: 사랑, de: Liebe, fr: Amour}
+  父母: {ko: 부모님, de: Eltern, fr: Parents}
+  Faith: {ko: 신앙, de: Glaube, fr: Foi}
+  OPC: {ko: OPC, de: OPC, fr: OPC}
+  设计思考: {ko: 디자인 사고, de: Gedanken zum Design, fr: Réflexions sur le design}
+  钓鱼: {ko: 낚시, de: Angeln, fr: Pêche}
+  设计师: {ko: 디자이너, de: Designer, fr: Designer}
+  美股: {ko: 미국 주식, de: US-Aktien, fr: Actions américaines}
+  反思: {ko: 성찰, de: Selbstreflexion, fr: Introspection}
+  九天音乐: {ko: Jiutian Music, de: Jiutian Music, fr: Jiutian Music}
+  新年计划: {ko: 새해 계획, de: Pläne fürs neue Jahr, fr: Projets pour la nouvelle année}
+  职业: {ko: 커리어, de: Beruf, fr: Carrière}
+  Education: {ko: 교육, de: Bildung, fr: Éducation}
+  iOS: {ko: iOS, de: iOS, fr: iOS}
+  apple: {ko: Apple, de: Apple, fr: Apple}
+  见证人: {ko: 증인, de: Zeuge, fr: Témoin}
+  美国生活: {ko: 미국 생활, de: Leben in den USA, fr: Vie aux États-Unis}
+  房子: {ko: 주택, de: Wohnen, fr: Logement}
+  普通人: {ko: 평범한 사람, de: Normale Menschen, fr: Gens ordinaires}
+  信仰低谷: {ko: 신앙의 골짜기, de: Glaubenstief, fr: Creux spirituel}
+  安然: {ko: 안란, de: Anran, fr: Anran}
+  设计决策: {ko: 디자인 의사결정, de: Designentscheidungen, fr: Décisions de design}
+  表达能力: {ko: 표현력, de: Ausdrucksfähigkeit, fr: Prise de parole}
+  Covid-19: {ko: 코로나19, de: Covid-19, fr: Covid-19}
+  弟兄姐妹: {ko: 형제자매, de: Brüder und Schwestern, fr: Frères et sœurs}
+  上海: {ko: 상하이, de: Shanghai, fr: Shanghai}
+  平面设计: {ko: 그래픽 디자인, de: Grafikdesign, fr: Design graphique}
+  技法: {ko: 기법, de: Techniken, fr: Techniques}
+  翻译: {ko: 번역, de: Übersetzung, fr: Traduction}
+  手工: {ko: 공예, de: Handwerk, fr: Artisanat}
+  勇气: {ko: 용기, de: Mut, fr: Courage}
+  Dieter Rams: {ko: 디터 람스, de: Dieter Rams, fr: Dieter Rams}
+  想象力: {ko: 상상력, de: Vorstellungskraft, fr: Imagination}
+  梦: {ko: 꿈, de: Traum, fr: Rêve}
+  赞美诗: {ko: 찬송가, de: Kirchenlieder, fr: Cantiques}
+  美: {ko: 아름다움, de: Schönheit, fr: Beauté}
+  86pick: {ko: 86pick, de: 86pick, fr: 86pick}
+  Reading: {ko: 독서, de: Lesen, fr: Lecture}
+  虚无感: {ko: 허무감, de: Sinnleere, fr: Sentiment de vide}
+  学英语: {ko: 영어 공부, de: Englisch lernen, fr: Apprendre l'anglais}
+  Home School: {ko: 홈스쿨링, de: Homeschooling, fr: École à la maison}
+  圣徒: {ko: 성도, de: Heilige, fr: Saints}
