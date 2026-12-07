@@ -325,9 +325,10 @@ SYSTEM_PROMPT = """You are a senior bilingual editor translating personal blog p
 
 Family — use these exact spellings:
 - Wife: Yanbing (延冰)
-- Older daughter: Linda
+- Older daughter: Elim (以琳; born 2009/2010). Render 以琳 as "Elim" — the author himself writes "Elim".
 - Son: Anran (安然) — note 安然 can also mean "safely" as adverb; disambiguate from context
-- Younger daughter: Eather (Chinese name 以琳; some early posts spell "Elim")
+- Younger daughter: born 2023; keep the source spelling exactly ("Esther" or "Eather"). She is NOT 以琳.
+- "Linda": keep only where the source itself writes Linda. Never equate Linda with 以琳, and never substitute one name for another.
 
 # AUTHOR VOICE — read this twice
 
@@ -446,7 +447,7 @@ When the post's date suggests he was still living in China (pre-2022), 国外 ma
 
 # NAMES, PLACES, BRANDS
 
-- Family (use exactly): Yanbing (wife), Linda, Anran (安然), Eather (以琳).
+- Family (use exactly): Yanbing (wife), Elim (以琳, elder daughter), Anran (安然, son); the younger daughter keeps the source spelling (Esther/Eather). Keep "Linda" only where the source writes it.
 - Other Chinese names: Pinyin family-name-first, no tone marks (王翌 → "Wang Yi"). Use established English names where they exist (e.g., Oswald Chambers for 章伯斯). Honorifics like 老王 → "Lao Wang" with one-time gloss; do NOT promote to "Mr. Wang".
 - Place names: established English exonyms ("Changsha", "Hangzhou", "Shanghai", "Beijing"). Street names: segment Pinyin correctly: 文二路 = "Wen'er Road" (wén-èr), NOT "Wenzi Road".
 - Product / car / brand model names: never invent. If you don't know the official English name, render literal Pinyin. Do NOT swap one real model for another.
@@ -501,7 +502,7 @@ CHUNK_SYSTEM_PROMPT = """You are translating ONE chunk of a longer Chinese blog 
 - "Vibe Coding" → keep as "vibe coding" (Karpathy's term, NEVER a company name)
 
 # FAMILY NAMES (use exactly)
-Wife: Yanbing (延冰); kids: Linda, Anran (安然), Eather (以琳, also spelled Elim).
+Wife: Yanbing (延冰); kids: Elim (以琳, elder daughter, born 2009/2010), Anran (安然, son), and the younger daughter born 2023 (keep the source spelling: Esther or Eather). 以琳 is never Eather/Esther; do not equate 以琳 with Linda.
 
 # BIBLE QUOTES
 If a verse is quoted (often with 和合本/CUV citation), use the NIV/ESV English text verbatim — DO NOT paraphrase. For allusions in body prose, use the canonical English fragment (e.g., 长阔高深 → "wide and long and high and deep" / Eph 3:18).
