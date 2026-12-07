@@ -1,5 +1,5 @@
 ---
-title: Eather Eating
+title: Elim Eating
 date: 2010-08-10 14:23:01+00:00
 draft: false
 tags:
