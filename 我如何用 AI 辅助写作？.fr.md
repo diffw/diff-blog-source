@@ -9,7 +9,7 @@ source_hash: 92cfe2c30c66f5b04a19aeeca960caacc358df403253e86be0bbc63e664b6b0a
 translated_from: zh-cn
 review_status: needs-human-review
 ---
-Ma spécialité, c'est le design, et j'ai aussi suivi une vraie formation en arts plastiques ; au fond, je suis plutôt quelqu'un qui pense en images. Mais très souvent, plus que les images, il me semble que je préfère les mots. Même si, enfant, les journaux qu'on m'obligeait à tenir m'ont fait souffrir le martyre, à la fac, surtout, si mes souvenirs sont bons, en 2001, quand les blogs commençaient tout juste à apparaître, j'ai adoré cette forme : écrire des articles sur Internet, publier certaines de mes réflexions.
+Ma spécialité, c'est le design, et j'ai aussi suivi une vraie formation en arts plastiques ; au fond, je suis plutôt quelqu'un qui pense en images. Mais très souvent, plus que les images, il me semble que je préfère les mots. Même si, enfant, écrire mon journal m'a fait souffrir le martyre, à la fac, surtout, si mes souvenirs sont bons, en 2001, quand les blogs commençaient tout juste à apparaître, j'ai adoré cette forme : écrire des articles sur Internet, publier certaines de mes réflexions.
 
 De 2001 à aujourd'hui, ça fait 25 ans — et je n'ai jamais arrêté.
 

@@ -11,7 +11,7 @@ translated_from: zh-cn
 review_status: needs-human-review
 ---
 **1.  Selbst entscheiden, was gut ist**
-Ive's Team besucht nicht viele Designkonferenzen, obwohl es viele Preise gewinnt.  Dafür werden zwei Gründe genannt: Sie selbst sind der höchste Maßstab, den sie kennen, und das Team richtet sich nach dem Urteil der Teammitglieder statt nach Anerkennung von außen. Ives gibt auch zu, dass sie andere nicht zu tief in ihren Prozess blicken lassen wollen, sonst könnten diese den Abstand vielleicht aufholen.
+Ives Team besucht nicht viele Designkonferenzen, obwohl es viele Preise gewinnt.  Dafür werden zwei Gründe genannt: Sie selbst sind der höchste Maßstab, den sie kennen, und das Team richtet sich nach dem Urteil der Teammitglieder statt nach Anerkennung von außen. Ives gibt auch zu, dass sie andere nicht zu tief in ihren Prozess blicken lassen wollen, sonst könnten diese den Abstand vielleicht aufholen.
 **2. Die Zahl der Projekte begrenzen**
 Wenn du dir zu viel vornimmst, machst du nichts davon gut.  Viel besser ist es, dein Team zu bitten, ein paar Dinge wirklich gut zu machen; Dinge, die dir im Vergleich zu deinen Wettbewerbern echten Auftrieb geben können.
 **3. Leg den Maßstab für Erfolg fest und arbeite dann darauf hin**
