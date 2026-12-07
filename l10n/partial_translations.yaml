@@ -1,0 +1,12 @@
+# 正文主体是第三方受版权保护长作品（整篇转载的演讲等）的源文件。
+# ko/de/fr 只翻译作者本人写的文字，第三方正文不翻译，改为链接原文。
+# Owner 于 2026-12-07 选择此方案。新增条目需经 review 同意。
+"Stay hungry stay foolish.md":
+  reason: "正文是乔布斯 2005 年斯坦福毕业演讲的英文全文，作者没有加自己的话"
+  links:
+    - "https://news.stanford.edu/stories/2005/06/youve-got-find-love-jobs-says"
+    - "https://diff.im/blog/2008/01/stay-hungry-stay-foolish/"
+"梅高总经理高峻在奥美培训会上的演讲.md":
+  reason: "正文主体是高峻演讲全文转载；只翻译作者写的开头一句和结尾一段"
+  links:
+    - "https://diff.im/blog/2010/12/%E6%A2%85%E9%AB%98%E6%80%BB%E7%BB%8F%E7%90%86%E9%AB%98%E5%B3%BB%E5%9C%A8%E5%A5%A5%E7%BE%8E%E5%9F%B9%E8%AE%AD%E4%BC%9A%E4%B8%8A%E7%9A%84%E6%BC%94%E8%AE%B2/"

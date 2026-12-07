@@ -248,8 +248,9 @@ class L10nCheckTests(unittest.TestCase):
         (self.repo / "l10n").mkdir()
         (self.repo / "l10n" / "glossary.yaml").write_text(
             (ROOT / "l10n" / "glossary.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-        self._orig = (l10n.REPO_ROOT, l10n.GLOSSARY_PATH, l10n.SYNCIGNORE_PATH, l10n.KEEP_ENGLISH_PATH)
+        self._orig = (l10n.REPO_ROOT, l10n.GLOSSARY_PATH, l10n.SYNCIGNORE_PATH, l10n.KEEP_ENGLISH_PATH, l10n.PARTIAL_PATH)
         l10n.KEEP_ENGLISH_PATH = self.repo / "l10n" / "missing-keep.yaml"
+        l10n.PARTIAL_PATH = self.repo / "l10n" / "missing-partial.yaml"
         l10n.REPO_ROOT = self.repo
         l10n.GLOSSARY_PATH = self.repo / "l10n" / "glossary.yaml"
         l10n.SYNCIGNORE_PATH = self.repo / ".blog-syncignore"
@@ -258,7 +259,7 @@ class L10nCheckTests(unittest.TestCase):
         (self.repo / "post.en.md").write_text("---\ntitle: T\nslug: test-post\n---\nB\n", encoding="utf-8")
 
     def tearDown(self) -> None:
-        l10n.REPO_ROOT, l10n.GLOSSARY_PATH, l10n.SYNCIGNORE_PATH, l10n.KEEP_ENGLISH_PATH = self._orig
+        l10n.REPO_ROOT, l10n.GLOSSARY_PATH, l10n.SYNCIGNORE_PATH, l10n.KEEP_ENGLISH_PATH, l10n.PARTIAL_PATH = self._orig
         self._tempdir.cleanup()
 
     def good(self) -> str:
@@ -318,6 +319,29 @@ class L10nCheckTests(unittest.TestCase):
             self.assertEqual(self.check(kept).errors, [])
         finally:
             l10n.KEEP_ENGLISH_PATH = self._orig_keep
+
+    def test_partial_translation_needs_registry_links_and_no_copied_source(self) -> None:
+        speech = ("Stay hungry and stay foolish is what the speaker told the graduates "
+                  "on that sunny morning in California")
+        self.src.write_text(ZH + "\n" + speech + "\n", encoding="utf-8")
+        fm = l10n.scaffold(self.src, "de").replace("__TRANSLATE_TITLE__", "Test")
+        short = fm + "Hinweis.\n\n- [Original](https://example.com/orig)\n"
+        # Not registered: the normal 1:1 structure checks still fail it.
+        self.assertTrue(any("headings differ" in e for e in self.check(short).errors))
+        (self.repo / "l10n" / "partial_translations.yaml").write_text(
+            '"post.md":\n  reason: third-party speech\n  links:\n    - "https://example.com/orig"\n', encoding="utf-8")
+        l10n.PARTIAL_PATH = self.repo / "l10n" / "partial_translations.yaml"
+        rep = self.check(short)
+        self.assertEqual(rep.errors, [])
+        self.assertTrue(any("partial translation" in w for w in rep.warnings))
+        self.assertTrue(any("must link the original" in e
+                            for e in self.check(short.replace("https://example.com/orig", "https://x.test/")).errors))
+        self.assertTrue(any("copies source text" in e for e in self.check(short + "\n" + speech + "\n").errors))
+        self.assertTrue(any("source_hash" in e
+                            for e in self.check(short.replace(l10n.body_hash(l10n.split_doc(self.src.read_bytes())[2]), "0" * 64)).errors))
+        self.assertTrue(any("Chinese character" in e for e in self.check(short + "\n测试正文照搬\n").errors))
+        (self.repo / "l10n" / "partial_translations.yaml").write_text('"post.md":\n  reason: x\n', encoding="utf-8")
+        self.assertTrue(any("at least one original link" in e for e in self.check(short).errors))
 
     def test_short_english_line_and_english_title_only_warn(self) -> None:
         self.src.write_text(ZH.replace("title: 测试", "title: Design and Innovation at Apple")
