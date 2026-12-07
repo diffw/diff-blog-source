@@ -29,6 +29,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GLOSSARY_PATH = REPO_ROOT / "l10n" / "glossary.yaml"
 KEEP_ENGLISH_PATH = REPO_ROOT / "l10n" / "keep_english.yaml"
+PARTIAL_PATH = REPO_ROOT / "l10n" / "partial_translations.yaml"
 SYNCIGNORE_PATH = REPO_ROOT / ".blog-syncignore"
 
 LANGS = ("ko", "de", "fr")
@@ -214,6 +215,14 @@ def load_keep_english() -> dict:
     return yaml.safe_load(KEEP_ENGLISH_PATH.read_text(encoding="utf-8")) or {}
 
 
+def load_partial() -> dict:
+    """Sources whose body is mostly a third-party copyrighted work: ko/de/fr
+    translate only the author's own words and link the original instead."""
+    if not PARTIAL_PATH.exists():
+        return {}
+    return yaml.safe_load(PARTIAL_PATH.read_text(encoding="utf-8")) or {}
+
+
 def untranslated_english(src_text: str, dst_text: str) -> list[tuple[int, str]]:
     """English lines of the source (no Han characters, >= 10 words) that
     appear verbatim in the translation. Returns (word_count, excerpt)."""
@@ -286,6 +295,29 @@ def check_file(path: Path, glossary: dict) -> Report:
         return rep
     if "__TRANSLATE" in text:
         rep.errors.append("placeholder left in body")
+
+    partial = load_partial().get(str(source.relative_to(REPO_ROOT)))
+    if partial is not None:
+        # Third-party body deliberately not translated (l10n/partial_translations.yaml):
+        # skip the 1:1 structure comparison, but require the original links and
+        # never allow the source's English prose to be copied in.
+        links = partial.get("links") if isinstance(partial, dict) else None
+        if not links:
+            rep.errors.append("partial_translations.yaml entry needs a reason and at least one original link")
+            links = []
+        for url in links:
+            if f"]({url})" not in text:
+                rep.errors.append(f"partial translation must link the original: {url}")
+        for n_words, excerpt in untranslated_english(src_text, text):
+            rep.errors.append(f"partial translation copies source text ({n_words} words): {excerpt!r}")
+        scrub = re.sub(r"\]\([^)]*\)", "]()", strip_code(text))
+        han = HAN_RE.findall(re.sub(r"https?://\S+", "", scrub))
+        if han:
+            rep.errors.append(f"partial translation contains {len(han)} Chinese character(s), e.g. "
+                              f"{''.join(han[:12])!r} (third-party text must not be copied)")
+        partial = partial if isinstance(partial, dict) else {}
+        rep.warnings.append(f"partial translation (third-party text not translated): {partial.get('reason')}")
+        return rep
 
     a, b = structure(src_text), structure(text)
     for key in ("headings", "images", "links", "bare_urls", "code_fences", "hr", "footnotes", "shortcodes", "html_tags"):
