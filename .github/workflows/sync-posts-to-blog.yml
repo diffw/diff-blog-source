@@ -52,26 +52,31 @@ jobs:
           set -euo pipefail
           ZERO="0000000000000000000000000000000000000000"
           if [[ "$EVENT_NAME" != "push" ]] || [[ -z "${BEFORE_SHA:-}" ]] || [[ "$BEFORE_SHA" == "$ZERO" ]]; then
-            echo "Not a regular push (or first push to branch); will translate all files."
+            echo "Not a regular push (or first push to branch); will scan all files."
+            echo "mode=all" >> "$GITHUB_OUTPUT"
             echo "files=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Only consider added/modified .md files at repo root or in pages/.
+          echo "mode=changed" >> "$GITHUB_OUTPUT"
+          # Only consider added/modified Chinese .md sources at repo root or in
+          # pages/. Translation outputs (.en/.ko/.de/.fr.md) are never sources.
           # Use NUL-delimited git output so names with quotes, spaces, commas,
           # or Chinese punctuation are passed through as real filenames.
           FILTERED=()
           while IFS= read -r -d '' file; do
-            [[ "$file" == *.en.md ]] && continue
+            case "$file" in
+              *.en.md|*.ko.md|*.de.md|*.fr.md) continue ;;
+            esac
             FILTERED+=("$file")
           done < <(
             git -c core.quotePath=false diff --name-only -z --diff-filter=AM \
               "$BEFORE_SHA" "$AFTER_SHA" -- '*.md' 'pages/*.md'
           )
-          echo "Changed source files:"
-          printf '%s\n' "${FILTERED[@]}"
+          echo "Changed source files (${#FILTERED[@]}):"
+          if (( ${#FILTERED[@]} > 0 )); then printf '%s\n' "${FILTERED[@]}"; fi
           {
             echo "files<<EOF"
-            printf '%s\n' "${FILTERED[@]}"
+            if (( ${#FILTERED[@]} > 0 )); then printf '%s\n' "${FILTERED[@]}"; fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -79,9 +84,19 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.BLOG_TRANSLATOR }}
           CHANGED_FILES: ${{ steps.changed.outputs.files }}
+          SCAN_MODE: ${{ steps.changed.outputs.mode }}
           TRANSLATE_FAILURES_FILE: ${{ runner.temp }}/translation-failures.txt
         run: |
-          python scripts/translate.py --verbose --changed-only "$CHANGED_FILES"
+          set -euo pipefail
+          if [[ "$SCAN_MODE" == "all" ]]; then
+            # Manual dispatch / first push: full scan (cached files are skipped).
+            python scripts/translate.py --verbose
+          else
+            # Regular push: only the changed Chinese sources. An empty list
+            # (e.g. a push that only adds ko/de/fr translations) translates
+            # nothing and never falls back to a full scan.
+            python scripts/translate.py --verbose --changed-only "$CHANGED_FILES"
+          fi
 
       - name: Commit and push translations to source repo
         if: always() && (success() || failure())
