@@ -1,7 +1,7 @@
 """Safety tests for the ko / de / fr translations.
 
 They prove that Korean / German / French files are treated only as
-translation outputs: never fed to the paid OpenAI translator, never producing
+translation outputs: never fed back as Chinese sources, never producing
 nested files such as `foo.ko.en.md`, and that a push which only adds those
 files does not fall back to a full translation scan.
 """
@@ -48,11 +48,11 @@ class TempRepoMixin:
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_cached_english(self, zh_name: str) -> None:
+    def write_cached_translation(self, zh_name: str, lang: str = "en") -> None:
         zh = translate.parse_doc(self.repo / zh_name)
         stem = zh_name[: -len(".md")]
         self.write(
-            f"{stem}.en.md",
+            f"{stem}.{lang}.md",
             "---\ntitle: Test\ndraft: false\ntags: []\nslug: test\n"
             f"source_hash: {translate.body_sha256(zh.body)}\n---\nBody\n",
         )
@@ -96,7 +96,7 @@ class TranslateSourceDiscoveryTests(TempRepoMixin, unittest.TestCase):
 
     def test_main_with_only_translation_changes_makes_no_api_client(self) -> None:
         self.write("post.md", ZH)
-        self.write_cached_english("post.md")
+        self.write_cached_translation("post.md")
         for lang in ("ko", "de", "fr"):
             self.write(f"post.{lang}.md", "---\ntitle: X\ndraft: false\n---\nX\n")
         env_backup = os.environ.pop("OPENAI_API_KEY", None)
@@ -114,17 +114,16 @@ class TranslateSourceDiscoveryTests(TempRepoMixin, unittest.TestCase):
             ["post.de.md", "post.en.md", "post.fr.md", "post.ko.md", "post.md"],
         )
 
-    def test_full_dry_run_plans_no_translation_for_new_languages(self) -> None:
+    def test_full_dry_run_reuses_all_legacy_language_caches(self) -> None:
         self.write("post.md", ZH)
-        self.write_cached_english("post.md")
-        for lang in ("ko", "de", "fr"):
-            self.write(f"post.{lang}.md", "---\ntitle: X\ndraft: false\n---\nX\n")
+        for lang in ("en", "ko", "de", "fr"):
+            self.write_cached_translation("post.md", lang)
         with self.assertLogs("translate", level="INFO") as logs:
             rc = translate.main(["--dry-run", "--verbose"])
         self.assertEqual(rc, 0)
         summary = [line for line in logs.output if "summary:" in line][-1]
         self.assertIn("translated=0", summary)
-        self.assertIn("cached=1", summary)
+        self.assertIn("cached=4", summary)
 
 
 class TranslateCleanupTests(TempRepoMixin, unittest.TestCase):
@@ -235,6 +234,12 @@ class WorkflowChangedFilesTests(unittest.TestCase):
         result = self.run_step()
         self.assertEqual(result["mode"], "changed")
         self.assertEqual(result["files"].strip().splitlines(), ["post.md"])
+
+    def test_push_with_only_a_chinese_page_lists_it(self) -> None:
+        self.commit({"pages/about.md": ZH, "pages/about.fr.md": "translated output"})
+        result = self.run_step()
+        self.assertEqual(result["mode"], "changed")
+        self.assertEqual(result["files"].strip().splitlines(), ["pages/about.md"])
 
     def test_manual_dispatch_is_full_scan_mode(self) -> None:
         result = self.run_step(event="workflow_dispatch")

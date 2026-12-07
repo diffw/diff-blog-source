@@ -6,13 +6,14 @@ on:
       - main
     paths:
       - "*.md"
-      - "!*.en.md"
       - "pages/*.md"
-      - "!pages/*.en.md"
       - ".blog-syncignore"
       - "scripts/sync-posts-to-blog.sh"
       - "scripts/translate.py"
+      - "scripts/l10n.py"
       - "scripts/requirements.txt"
+      - "tests/*.py"
+      - "l10n/*.yaml"
       - ".github/workflows/sync-posts-to-blog.yml"
   workflow_dispatch:
 
@@ -41,6 +42,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r scripts/requirements.txt
+
+      - name: Test translation pipeline without API calls
+        id: tests
+        env:
+          OPENAI_API_KEY: ""
+        run: python -m unittest discover -s tests
 
       - name: Compute changed Markdown files
         id: changed
@@ -80,7 +87,8 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Translate changed posts
+      - name: Translate Chinese posts and pages to all languages
+        id: translate
         env:
           OPENAI_API_KEY: ${{ secrets.BLOG_TRANSLATOR }}
           CHANGED_FILES: ${{ steps.changed.outputs.files }}
@@ -99,21 +107,21 @@ jobs:
           fi
 
       - name: Commit and push translations to source repo
-        if: always() && (success() || failure())
+        if: always() && steps.tests.outcome == 'success' && (steps.translate.outcome == 'success' || steps.translate.outcome == 'failure')
         run: |
           set -euo pipefail
-          if [[ -z "$(git status --porcelain)" ]]; then
+          git add -- '*.en.md' '*.ko.md' '*.de.md' '*.fr.md'
+          if git diff --cached --quiet; then
             echo "No translation changes to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
           git commit -m "Sync translations [bot]"
           git push origin HEAD:main
 
       - name: Checkout blog repo
-        if: always() && (success() || failure())
+        if: always() && steps.tests.outcome == 'success' && (steps.translate.outcome == 'success' || steps.translate.outcome == 'failure')
         uses: actions/checkout@v4
         with:
           repository: diffw/diffw.github.io
@@ -123,7 +131,7 @@ jobs:
           token: ${{ secrets.BLOG_REPO_TOKEN }}
 
       - name: Sync root markdown files into content/posts
-        if: always() && (success() || failure())
+        if: always() && steps.tests.outcome == 'success' && (steps.translate.outcome == 'success' || steps.translate.outcome == 'failure')
         run: |
           bash scripts/sync-posts-to-blog.sh \
             "$GITHUB_WORKSPACE" \
@@ -131,14 +139,14 @@ jobs:
             "$GITHUB_WORKSPACE/.blog-syncignore"
 
       - name: Sync pages into content root
-        if: always() && (success() || failure())
+        if: always() && steps.tests.outcome == 'success' && (steps.translate.outcome == 'success' || steps.translate.outcome == 'failure')
         run: |
           bash scripts/sync-posts-to-blog.sh \
             "$GITHUB_WORKSPACE/pages" \
             "$GITHUB_WORKSPACE/blog-repo/content"
 
       - name: Commit and push blog changes
-        if: always() && (success() || failure())
+        if: always() && steps.tests.outcome == 'success' && (steps.translate.outcome == 'success' || steps.translate.outcome == 'failure')
         working-directory: blog-repo
         env:
           SOURCE_SHA: ${{ github.sha }}
@@ -158,11 +166,16 @@ jobs:
         if: always()
         env:
           TRANSLATE_FAILURES_FILE: ${{ runner.temp }}/translation-failures.txt
+          TRANSLATION_OUTCOME: ${{ steps.translate.outcome }}
         run: |
           if [[ -s "$TRANSLATE_FAILURES_FILE" ]]; then
             echo "::error title=Translation failures::Some posts failed to translate; see file list below"
             echo "Failed source files:"
             cat "$TRANSLATE_FAILURES_FILE"
+            exit 1
+          fi
+          if [[ "$TRANSLATION_OUTCOME" != "success" ]]; then
+            echo "::error::Translation step did not complete successfully."
             exit 1
           fi
           echo "All translations succeeded."

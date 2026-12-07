@@ -3,13 +3,15 @@
 适用于 `diff-blog-source` 中已发布中文文章（根目录 `*.md`）与页面（`pages/*.md`）的韩文、德文、法文译文。
 术语与标签对照见同目录 `glossary.yaml`。本文件是给译者（含 AI Agent）和 reviewer 的唯一规范。
 
+日常发布现由 `scripts/translate.py` 使用 OpenAI，从中文直接生成英、韩、德、法四语；英文声音规则见该脚本的 `SYSTEM_PROMPT`，默认自然、成人口语 B2。触发、缓存和失败处理见 [AUTOMATIC_TRANSLATION.md](AUTOMATIC_TRANSLATION.md)。下文的韩/德/法语言规范同样适用于自动生成的译文。
+
 ## 0. 底线
 
 1. **中文是唯一语义源。** 不从英文版（`*.en.md`）转译。英文版只能用来核对专有名词的既有拼写和取 `slug`，且要对照中文自行核实（例如英文版把「微博急简」拼成了 Weibo Jujian，正确拼音是 Weibo Jijian）。
 2. **忠实优先于漂亮。** 不扩写、不缩写；不增删论点、事实、人物、对话、例子；不加译者注、前言、总结。原文有事实错误也照译（例如原文写「纳斯达克 IPO」就照译 NASDAQ），在交付说明里列出供人工核实，不在译文里改。
 3. **信仰表达不淡化、不强化。** 「感谢上帝」「上帝的带领」「求主」照实翻，不改成中性的 thankfully / luckily，也不加原文没有的属灵修辞。
 4. **保留作者声音。** 第一人称、口语、短句、自嘲括号、重复（排比、连续的「感谢上帝」）、反问、刻意的粗糙都要保留。**如果译文比中文更华丽，就停下来改回去。**
-5. **原文与英文文件一个字节都不能动。** 只新建 `<中文原文件名去掉 .md>.ko.md` / `.de.md` / `.fr.md`，与原文同目录（页面在 `pages/` 内）。
+5. **中文原文一个字节都不能动。** 自动发布允许生成或更新同目录的 `.en.md` / `.ko.md` / `.de.md` / `.fr.md`（页面在 `pages/` 内），已命中缓存的译文不重写。人工单独修改韩/德/法译文时，仍不得改中文或英文文件。
 
 ## 1. 文件格式
 
@@ -32,7 +34,7 @@ review_status: needs-human-review
 - 中文原文的 `eyebrow`、`summary`（页面）要翻译后保留；`eyebrow: Now` 保持 `Now`。
 - **绝不复制 `aliases`**（旧网址重定向只属于中文/英文版本，复制会造成重定向冲突）。
 - 标题一律用 YAML 双引号，内部双引号转义为 `\"`。
-- 标签按 `glossary.yaml` 的 `tags` 表逐个映射；中文标签顺序保持不变；映射后若重复则去重。
+- 标签按 `glossary.yaml` 的 `tags` 表逐个映射；中文标签顺序保持不变；映射后若重复则去重。日常发布遇到未收录的新标签时，由 OpenAI 翻译并在日志中标记 `REVIEW`；人工 review 后再维护术语表，自动流程不擅自改词表。
 
 ## 2. Markdown 结构（自动检查会逐项对比）
 
@@ -81,4 +83,4 @@ review_status: needs-human-review
 
 ## 6. 交付说明（每批）
 
-每批完成后在 `state/` 进度文件里记录：文件、语言、source_hash、状态（done / pending / needs-human-review），并列出：原文疑似事实错误、不确定的经文/典故、不确定的人名读音。
+人工批量任务完成后在 `state/` 进度文件里记录：文件、语言、source_hash、状态（done / pending / needs-human-review），并列出：原文疑似事实错误、不确定的经文/典故、不确定的人名读音。日常自动发布以 workflow 日志中的文件、语言、缓存/成功/失败数量和失败清单交付，并在译文中保存 `source_hash`、`source_metadata_hash` 与 `review_status: needs-human-review`，不额外生成批次 state 文件；语义、事实和母语表达仍由人工 review。
