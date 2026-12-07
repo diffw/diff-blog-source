@@ -1,6 +1,7 @@
 name: Translation Checks
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
@@ -29,3 +30,205 @@ jobs:
         run: |
           python scripts/translate.py --dry-run
           git diff --exit-code
+
+  live-test:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/openai-auto-translate-all-languages'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the exact deployed translator
+        uses: actions/checkout@v4
+        with:
+          ref: 9067bb8ef6e8d7a9139200b69c0dbd8f851f5e6e
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install deployed dependencies
+        run: pip install -r scripts/requirements.txt
+      - name: Translate temporary post and page with real OpenAI
+        env:
+          OPENAI_API_KEY: ${{ secrets.BLOG_TRANSLATOR }}
+          EXPECTED_SOURCE_SHA: 9067bb8ef6e8d7a9139200b69c0dbd8f851f5e6e
+          LIVE_TEST_DIR: ${{ runner.temp }}/live-translation-acceptance
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import logging
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          production_sha = os.environ["EXPECTED_SOURCE_SHA"]
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == production_sha
+          repo_before = subprocess.check_output(["git", "status", "--porcelain"], text=True)
+          base = Path(os.environ["LIVE_TEST_DIR"]).resolve()
+          fixtures = base / "fixtures"
+          artifacts = base / "artifacts"
+          (fixtures / "scripts").mkdir(parents=True, exist_ok=True)
+          (fixtures / "pages").mkdir(exist_ok=True)
+          artifacts.mkdir(parents=True, exist_ok=True)
+          for name in ("translate.py", "l10n.py"):
+              shutil.copy2(Path("scripts") / name, fixtures / "scripts" / name)
+          shutil.copytree("l10n", fixtures / "l10n", dirs_exist_ok=True)
+          (fixtures / ".blog-syncignore").write_text("", encoding="utf-8")
+          post = fixtures / "acceptance-post.md"
+          page = fixtures / "pages" / "acceptance-page.md"
+          post.write_text(
+              "---\ntitle: 四语自动翻译验收文章\ndate: 2026-12-07T09:00:00-06:00\n"
+              "draft: false\ntags: [AI, 设计]\ntranslationKey: live-acceptance-post\n---\n"
+              "## 测试内容\n\n"
+              "这是一篇用于验证发布流程的临时测试文章，不会发布到网站。"
+              "测试中保留 3 个数字：10、20、30。\n\n"
+              "- 保留[测试链接](https://example.com/translation-acceptance)。\n"
+              "- 保留行内代码：\u0060status = 1\u0060。\n", encoding="utf-8")
+          page.write_text(
+              "---\ntitle: 四语自动翻译验收页面\ndraft: false\ntags: [设计]\n"
+              "summary: 了解[测试流程](https://example.com/page-summary)。\n"
+              "description: 这是一个隔离环境中的页面翻译测试。\n"
+              "eyebrow: Now\nlinkTitle: 测试页面\n"
+              "translationKey: live-acceptance-page\n"
+              "aliases: [/must-not-be-published/]\nurl: /must-not-be-published/\nlang: zh-cn\n---\n"
+              "这是一份临时测试页面，用于检查页面正文和简介的翻译。\n\n"
+              "[查看测试说明](https://example.com/page-translation-acceptance)。\n", encoding="utf-8")
+          sources = [post, page]
+          originals = {p: p.read_bytes() for p in sources}
+          sys.path.insert(0, str(fixtures / "scripts"))
+          import translate
+          import l10n
+          import openai
+
+          secret = os.environ.get("OPENAI_API_KEY", "")
+          class SafeFormatter(logging.Formatter):
+              def format(self, record):
+                  value = super().format(record)
+                  if secret:
+                      value = value.replace(secret, "[redacted]")
+                  return re.sub(r"\bsk-[A-Za-z0-9_.*-]+", "[redacted]", value)
+          logging.basicConfig(level=logging.INFO)
+          for handler in logging.getLogger().handlers:
+              handler.setFormatter(SafeFormatter("%(levelname)s %(message)s"))
+
+          calls = []
+          OriginalOpenAI = openai.OpenAI
+          class MeteredOpenAI(OriginalOpenAI):
+              def __init__(self, *args, **kwargs):
+                  super().__init__(*args, **kwargs)
+                  assert str(self.base_url) == "https://api.openai.com/v1/", "Unexpected API endpoint"
+                  real_create = self.chat.completions.create
+                  def metered_create(*args, **kwargs):
+                      if len(calls) >= 16:
+                          raise RuntimeError("Live acceptance request cap reached (16)")
+                      item = {"requested_model": kwargs.get("model"), "outcome": "pending"}
+                      calls.append(item)
+                      try:
+                          response = real_create(*args, **kwargs)
+                      except Exception as exc:
+                          item["outcome"] = type(exc).__name__
+                          item["status_code"] = getattr(exc, "status_code", None)
+                          raise
+                      item["outcome"] = "response"
+                      item["returned_model"] = response.model
+                      item["finish_reason"] = str(response.choices[0].finish_reason)
+                      usage = response.usage
+                      if usage is not None:
+                          item["usage"] = {name: getattr(usage, name, None)
+                                           for name in ("prompt_tokens", "completion_tokens", "total_tokens")}
+                      return response
+                  self.chat.completions.create = metered_create
+          openai.OpenAI = MeteredOpenAI
+
+          report = {"production_sha": production_sha, "fixture_only": True, "requests": calls, "outputs": []}
+          failed = False
+          try:
+              changed = "acceptance-post.md\npages/acceptance-page.md"
+              first_rc = translate.main(["--verbose", "--changed-only", changed])
+              report["first_run_exit_code"] = first_rc
+              assert first_rc == 0, "Actual translation failed; see per-file/per-language log"
+              outputs = [translate.translation_path_for(source, lang)
+                         for source in sources for lang in translate.TARGET_LANGUAGES]
+              assert len(outputs) == 8 and all(p.exists() for p in outputs)
+              for source in sources:
+                  source_doc = translate.parse_doc(source)
+                  for lang in translate.TARGET_LANGUAGES:
+                      output = translate.translation_path_for(source, lang)
+                      doc = translate.parse_doc(output)
+                      assert doc is not None and doc.body.strip() and doc.body != source_doc.body
+                      assert doc.front_matter["source_hash"] == translate.body_sha256(source_doc.body)
+                      assert doc.front_matter["source_metadata_hash"] == translate.metadata_sha256(source_doc)
+                      assert doc.front_matter["translationKey"] == source_doc.front_matter["translationKey"]
+                      assert doc.front_matter["review_status"] == "needs-human-review"
+                      assert doc.front_matter["title"] != source_doc.front_matter["title"]
+                      if source == page:
+                          assert doc.front_matter["slug"] == "acceptance-page"
+                          assert "date" not in doc.front_matter
+                          assert doc.front_matter["eyebrow"] == "Now"
+                          assert not any(k in doc.front_matter for k in ("aliases", "url", "lang"))
+                          for key in ("summary", "description", "linkTitle"):
+                              assert doc.front_matter[key] and doc.front_matter[key] != source_doc.front_matter[key]
+                      else:
+                          assert "date: 2026-12-07T09:00:00-06:00\n" in output.read_text()
+                      if lang != "en":
+                          checked = l10n.check_file(output, l10n.load_glossary())
+                          assert not checked.errors, checked.errors
+                      report["outputs"].append({
+                          "file": str(output.relative_to(fixtures)),
+                          "language": lang,
+                          "slug": doc.front_matter["slug"],
+                          "title": doc.front_matter["title"],
+                          "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+                      })
+              assert all(p.read_bytes() == originals[p] for p in sources), "Chinese source changed"
+              before_second = {p: p.read_bytes() for p in outputs}
+              count_before_second = len(calls)
+              second_rc = translate.main(["--verbose", "--changed-only", changed])
+              report["second_run_exit_code"] = second_rc
+              report["second_run_api_calls"] = len(calls) - count_before_second
+              assert second_rc == 0 and len(calls) == count_before_second
+              assert all(p.read_bytes() == before_second[p] for p in outputs), "Cached output changed"
+              assert subprocess.check_output(["git", "status", "--porcelain"], text=True) == repo_before
+              report["checks"] = {
+                  "eight_translations": "pass", "page_metadata": "pass",
+                  "source_preservation": "pass", "structure_and_urls": "pass",
+                  "second_run_cache": "pass", "production_checkout_unchanged": "pass",
+              }
+              report["status"] = "pass"
+          except Exception as exc:
+              report["status"] = "fail"
+              report["error_type"] = type(exc).__name__
+              report["assertion"] = str(exc) if isinstance(exc, AssertionError) else type(exc).__name__
+              logging.exception("Live acceptance failed")
+              failed = True
+          finally:
+              report["api_requests"] = len(calls)
+              report["successful_responses"] = sum(c["outcome"] == "response" for c in calls)
+              report["token_usage"] = {
+                  name: sum((c.get("usage", {}).get(name) or 0) for c in calls)
+                  for name in ("prompt_tokens", "completion_tokens", "total_tokens")
+              }
+              for source in sources:
+                  related = [source, *[translate.translation_path_for(source, lang)
+                                       for lang in translate.TARGET_LANGUAGES]]
+                  for path in related:
+                      if path.exists():
+                          target = artifacts / path.relative_to(fixtures)
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          shutil.copy2(path, target)
+              (artifacts / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+              print(json.dumps({k: report[k] for k in
+                  ("status", "production_sha", "api_requests", "successful_responses", "token_usage")},
+                  ensure_ascii=False, indent=2))
+              print("SECOND_RUN_API_CALLS", report.get("second_run_api_calls", "not reached"))
+          sys.exit(1 if failed else 0)
+          PY
+      - name: Retain test outputs and usage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-translation-acceptance
+          path: ${{ runner.temp }}/live-translation-acceptance/artifacts/
+          retention-days: 7
