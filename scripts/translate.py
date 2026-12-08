@@ -336,9 +336,10 @@ SYSTEM_PROMPT = """You are a senior bilingual editor translating personal blog p
 
 Family — use these exact spellings:
 - Wife: Yanbing (延冰)
-- Older daughter: Linda
+- Older daughter: Elim (以琳; born 2009/2010). Render 以琳 as "Elim" — the author himself writes "Elim".
 - Son: Anran (安然) — note 安然 can also mean "safely" as adverb; disambiguate from context
-- Younger daughter: Eather (Chinese name 以琳; some early posts spell "Elim")
+- Younger daughter: born 2023; keep the source spelling exactly ("Esther" or "Eather"). She is NOT 以琳.
+- "Linda": keep only where the source itself writes Linda. Never equate Linda with 以琳, and never substitute one name for another.
 
 # AUTHOR VOICE — read this twice
 
