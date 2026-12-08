@@ -1,2 +1,4 @@
-openai>=1.50.0
+# Keep the publishing client and offline HTTP contract tests on tested APIs.
+openai==2.48.0
+httpx==0.28.1
 PyYAML>=6.0

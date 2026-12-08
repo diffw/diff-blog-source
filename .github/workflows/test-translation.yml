@@ -1,0 +1,31 @@
+name: Translation Checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - 'l10n/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r scripts/requirements.txt
+      - name: Offline regression tests
+        run: python -m unittest discover -s tests
+      - name: Plan existing content without API calls or file changes
+        run: |
+          python scripts/translate.py --dry-run
+          git diff --exit-code

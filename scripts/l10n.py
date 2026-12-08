@@ -171,8 +171,31 @@ def scaffold(source: Path, lang: str) -> str:
 # Structural comparison
 # --------------------------------------------------------------------------- #
 
+def code_parts(text: str) -> tuple[list, str]:
+    """Separate fenced code (including info strings) from translatable prose."""
+    fenced, prose, content = [], [], []
+    opening = marker = None
+    for line in text.splitlines(keepends=True):
+        clean = line.rstrip("\r\n")
+        if opening is None:
+            match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", clean)
+            if match:
+                opening, marker, content = clean, match.group(1), []
+            else:
+                prose.append(line)
+        elif re.fullmatch(r" {0,3}" + re.escape(marker[0]) + "{" + str(len(marker)) + r",}[ \t]*", clean):
+            fenced.append((opening, "".join(content), clean))
+            prose.append("\n")
+            opening = marker = None
+        else:
+            content.append(line)
+    if opening is not None:
+        fenced.append((opening, "".join(content), None))
+    return fenced, "".join(prose)
+
+
 def strip_code(text: str) -> str:
-    return re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    return code_parts(text)[1]
 
 
 def blocks(text: str) -> list[str]:
@@ -181,6 +204,7 @@ def blocks(text: str) -> list[str]:
 
 def structure(text: str) -> dict:
     lines = text.splitlines()
+    fenced, prose = code_parts(text)
     return {
         "headings": [len(m.group(1)) for line in lines if (m := HEADING_RE.match(line))],
         "images": sorted(IMAGE_RE.findall(text)),
@@ -188,7 +212,8 @@ def structure(text: str) -> dict:
         "bare_urls": sorted(BARE_URL_RE.findall(text)),
         "list_items": sum(1 for line in lines if LIST_RE.match(line)),
         "code_fences": text.count("```"),
-        "inline_code": sorted(re.findall(r"`([^`\n]+)`", strip_code(text))),
+        "fenced_code": fenced,
+        "inline_code": re.findall(r"(?<![\\`])(`+)(?!`)(.+?)(?<!`)\1(?!`)", prose, flags=re.DOTALL),
         "blockquote_lines": sum(1 for line in lines if line.lstrip().startswith(">")),
         "hr": sum(1 for line in lines if line.strip() in ("---", "***", "___")),
         "footnotes": sorted(re.findall(r"\[\^([^\]]+)\]", text)),
@@ -197,6 +222,11 @@ def structure(text: str) -> dict:
         "hard_breaks": sum(1 for line in lines if line.endswith("  ") and line.strip()),
         "blocks": len(blocks(text)),
     }
+
+
+EXACT_STRUCTURE_KEYS = ("headings", "images", "links", "bare_urls", "code_fences",
+                        "fenced_code", "inline_code", "hr", "footnotes", "shortcodes", "html_tags",
+                        "list_items", "blockquote_lines", "hard_breaks", "blocks")
 
 
 LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'\u2019-]*")
@@ -238,14 +268,15 @@ def untranslated_english(src_text: str, dst_text: str) -> list[tuple[int, str]]:
     return found
 
 
-def check_file(path: Path, glossary: dict) -> Report:
+def check_file(path: Path, glossary: dict, *, raw: bytes | None = None,
+               repo_root: Path | None = None) -> Report:
     rep = Report()
     source, lang = source_for(path)
     if not source.exists():
         rep.errors.append("Chinese source missing (orphan translation)")
         return rep
     src_parts = split_doc(source.read_bytes())
-    parts = split_doc(path.read_bytes())
+    parts = split_doc(path.read_bytes() if raw is None else raw)
     if parts is None or src_parts is None:
         rep.errors.append("front matter missing or invalid")
         return rep
@@ -291,12 +322,13 @@ def check_file(path: Path, glossary: dict) -> Report:
     text = body.decode("utf-8")
     src_text = src_body.decode("utf-8")
     if not text.strip():
-        rep.errors.append("empty body")
+        if src_text.strip():
+            rep.errors.append("empty body")
         return rep
     if "__TRANSLATE" in text:
         rep.errors.append("placeholder left in body")
 
-    partial = load_partial().get(str(source.relative_to(REPO_ROOT)))
+    partial = load_partial().get(str(source.relative_to(repo_root or REPO_ROOT)))
     if partial is not None:
         # Third-party body deliberately not translated (l10n/partial_translations.yaml):
         # skip the 1:1 structure comparison, but require the original links and
@@ -320,16 +352,12 @@ def check_file(path: Path, glossary: dict) -> Report:
         return rep
 
     a, b = structure(src_text), structure(text)
-    for key in ("headings", "images", "links", "bare_urls", "code_fences", "hr", "footnotes", "shortcodes", "html_tags"):
+    for key in EXACT_STRUCTURE_KEYS:
         if a[key] != b[key]:
             rep.errors.append(f"{key} differ: source={a[key]!r} translation={b[key]!r}")
-    for key in ("list_items", "blockquote_lines", "inline_code", "hard_breaks", "blocks"):
-        if a[key] != b[key]:
-            rep.warnings.append(f"{key} differ: source={a[key]!r} translation={b[key]!r}")
-
     # English prose copied verbatim instead of translated (TRANSLATION_GUIDE §2).
     keep = load_keep_english()
-    src_rel = str(source.relative_to(REPO_ROOT))
+    src_rel = str(source.relative_to(repo_root or REPO_ROOT))
     for n_words, excerpt in untranslated_english(src_text, text):
         msg = f"English block kept verbatim ({n_words} words): {excerpt!r}"
         if n_words >= 25 and src_rel not in keep:

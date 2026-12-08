@@ -1,55 +1,35 @@
 #!/usr/bin/env python3
 """
-Translate Chinese Markdown sources to English using the OpenAI API.
+Translate Chinese posts and pages directly into en / ko / de / fr via OpenAI.
 
-For each `*.md` file at the repo root and in `pages/` (excluding files listed in
-`.blog-syncignore` and any translation output: `*.en.md`, `*.ko.md`, `*.de.md`,
-`*.fr.md`), this script:
+Sources are root *.md and pages/*.md, excluding .blog-syncignore, drafts and
+all language-suffixed outputs. Each language has its own body/metadata cache.
+New translations include visible frontmatter (title, tags, summary, description,
+eyebrow and linkTitle), preserve dates/URLs, and never rewrite the Chinese file.
 
-  1. Parses YAML front matter and Markdown body.
-  2. Computes a SHA-256 hash of the body bytes (front matter is excluded so
-     that adding a `translationKey` to the source does not invalidate the
-     cache).
-  3. Looks for a sibling `<stem>.en.md`. If it exists and its `source_hash`
-     and `translationKey` match the source, the file is treated as cached and
-     skipped.
-  4. Otherwise, calls the OpenAI Chat Completions API (gpt-4o, JSON mode) to
-     translate the title, body, tags, and to generate a stable kebab-case
-     English slug.
-  5. Writes `<stem>.en.md` with English front matter (including
-     `translationKey`, `slug`, and `source_hash`) and translated body.
-  6. If the source file did not have `translationKey`, adds it (= the slug)
-     and writes the source back, preserving everything else byte-for-byte.
-
-After the per-file pass, a cleanup pass deletes any orphan translation
-(`*.en.md`, `*.ko.md`, `*.de.md`, `*.fr.md`) whose source `*.md` no longer
-exists.
-
-Korean / German / French translations are maintained outside this script (no
-API calls are ever made for them). This script only treats them as outputs:
-they are never translated again, never produce nested files such as
-`foo.ko.en.md`, and are removed together with the English file when their
-source becomes a draft or disappears.
+Legacy body-only caches remain reusable during full scans. An explicit changed
+source refreshes a legacy output once so title/summary-only edits are not lost.
+Existing article slugs stay stable; new ko/de/fr posts share the English slug.
+The two registered partial speech pages retain their reviewed short versions;
+a source edit requires author-only review rather than automatic expansion.
 
 CLI:
   --dry-run               Plan only; no API calls and no writes.
-  --changed-only "a,b,c"  Restrict the translation pass to these source files
-                          (paths relative to the repo root). Accepts newline
-                          output from CI and legacy comma-separated values.
-                          An explicitly empty value means "nothing changed":
-                          no file is translated (it does NOT fall back to a
-                          full scan). Omit the flag for a full scan.
-                          Cleanup always runs.
-  --verbose               Log a decision for every file considered.
+  --changed-only "a,b,c"  Restrict processing to changed Chinese sources;
+                          accepts newline-delimited filenames or legacy CSV.
+                          An explicit empty value means no changed sources.
+  --verbose               Log per-file/per-language decisions.
 
-Environment:
-  OPENAI_API_KEY  Required for non-dry-run runs. (In CI the workflow maps the
-                  `BLOG_TRANSLATOR` secret to this variable.)
+Draft/orphan cleanup applies to all four languages. Failed or invalid output
+never replaces a previous translation. Failures identify file and language,
+produce a nonzero exit code, and optionally write TRANSLATE_FAILURES_FILE.
+OPENAI_API_KEY (CI secret BLOG_TRANSLATOR) is needed only for actual API calls.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import logging
@@ -58,6 +38,7 @@ import random
 import re
 import shlex
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +50,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCAN_DIRS = [REPO_ROOT, REPO_ROOT / "pages"]
 SYNCIGNORE_PATH = REPO_ROOT / ".blog-syncignore"
+TARGET_LANGUAGES = ("en", "ko", "de", "fr")
+VISIBLE_FIELDS = ("summary", "description", "eyebrow", "linkTitle")
 
 OPENAI_MODEL = "gpt-4o"
 OPENAI_FALLBACK_MODEL = "gpt-4o-mini"  # used if OPENAI_MODEL fails on a file
@@ -88,8 +71,14 @@ POST_SCHEMA = {
         "body": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "slug": {"type": "string"},
+        "fields": {
+            "type": "object",
+            "properties": {key: {"type": "string"} for key in VISIBLE_FIELDS},
+            "required": list(VISIBLE_FIELDS),
+            "additionalProperties": False,
+        },
     },
-    "required": ["title", "body", "tags", "slug"],
+    "required": ["title", "body", "tags", "slug", "fields"],
     "additionalProperties": False,
 }
 
@@ -109,6 +98,7 @@ EN_FRONTMATTER_ORDER = [
     "tags",
     "slug",
     "source_hash",
+    "source_metadata_hash",
 ]
 
 logger = logging.getLogger("translate")
@@ -175,6 +165,9 @@ def _yaml_dump_ordered(fm: dict) -> str:
     # key to keep order deterministic.
     parts = []
     for key, value in ordered:
+        if key == "title":
+            parts.append(f"title: {json.dumps(str(value), ensure_ascii=False)}\n")
+            continue
         chunk = yaml.safe_dump(
             {key: value},
             allow_unicode=True,
@@ -186,11 +179,29 @@ def _yaml_dump_ordered(fm: dict) -> str:
     return "".join(parts)
 
 
-def write_doc(path: Path, fm: dict, body: bytes) -> None:
+def render_doc(fm: dict, body: bytes, source: ParsedDoc | None = None) -> bytes:
     fm_text = _yaml_dump_ordered(fm).rstrip("\n")
-    out = b"---\n" + fm_text.encode("utf-8") + b"\n---\n" + body
-    # Normalize CRLF to LF in the front matter region; body is preserved.
-    path.write_bytes(out)
+    if source is not None:
+        # Preserve the exact published date representation, including timezone.
+        match = FRONT_MATTER_RE.match(source.raw)
+        date_line = re.search(r"(?m)^date:.*$", match.group(1).decode("utf-8"))
+        if date_line:
+            fm_text = re.sub(r"(?m)^date:.*$", lambda _: date_line.group(0).rstrip("\r"), fm_text)
+    return b"---\n" + fm_text.encode("utf-8") + b"\n---\n" + body
+
+
+def write_doc(path: Path, fm: dict, body: bytes, source: ParsedDoc | None = None) -> None:
+    """Replace an output only after its complete content is ready."""
+    out = render_doc(fm, body, source)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".translation-", delete=False) as fh:
+            temporary = Path(fh.name)
+            fh.write(out)
+        temporary.replace(path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
 
 
 # Top-level YAML key match within the front matter block (multiline).
@@ -253,11 +264,7 @@ def load_syncignore() -> set[str]:
 
 
 # Language-suffixed files are translation outputs, never Chinese sources.
-# `.en.md` is generated by this script; ko/de/fr are maintained separately.
-EXTERNAL_TRANSLATION_LANGS = ("ko", "de", "fr")
-TRANSLATION_SUFFIXES = (".en.md",) + tuple(
-    f".{lang}.md" for lang in EXTERNAL_TRANSLATION_LANGS
-)
+TRANSLATION_SUFFIXES = tuple(f".{lang}.md" for lang in TARGET_LANGUAGES)
 
 
 def is_translation_output(path: Path) -> bool:
@@ -268,13 +275,17 @@ def external_translation_paths(source: Path) -> list[Path]:
     # foo.md -> [foo.ko.md, foo.de.md, foo.fr.md]
     return [
         source.with_name(f"{source.stem}.{lang}.md")
-        for lang in EXTERNAL_TRANSLATION_LANGS
+        for lang in TARGET_LANGUAGES if lang != "en"
     ]
 
 
 def english_path_for(source: Path) -> Path:
     # foo.md -> foo.en.md (drop only the trailing .md)
     return source.with_name(source.stem + ".en.md")
+
+
+def translation_path_for(source: Path, lang: str) -> Path:
+    return source.with_name(f"{source.stem}.{lang}.md")
 
 
 def discover_sources(ignore_names: set[str]) -> list[Path]:
@@ -447,7 +458,7 @@ When the post's date suggests he was still living in China (pre-2022), 国外 ma
 
 # NAMES, PLACES, BRANDS
 
-- Family (use exactly): Yanbing (wife), Elim (以琳, elder daughter), Anran (安然, son); the younger daughter keeps the source spelling (Esther/Eather). Keep "Linda" only where the source writes it.
+- Family (use exactly): Yanbing (wife), Linda when the source says Linda, Anran (安然), Elim (以琳, the elder daughter born in 2009/2010). The youngest daughter was born in 2023; preserve Esther / Eather exactly as spelled in each source. Never merge Elim with Linda or the youngest daughter.
 - Other Chinese names: Pinyin family-name-first, no tone marks (王翌 → "Wang Yi"). Use established English names where they exist (e.g., Oswald Chambers for 章伯斯). Honorifics like 老王 → "Lao Wang" with one-time gloss; do NOT promote to "Mr. Wang".
 - Place names: established English exonyms ("Changsha", "Hangzhou", "Shanghai", "Beijing"). Street names: segment Pinyin correctly: 文二路 = "Wen'er Road" (wén-èr), NOT "Wenzi Road".
 - Product / car / brand model names: never invent. If you don't know the official English name, render literal Pinyin. Do NOT swap one real model for another.
@@ -462,7 +473,7 @@ Same for repeated paragraph openers: if 10+ paragraphs in the source open with t
 
 - Preserve all Markdown syntax exactly: headings, lists, code fences, inline code, blockquotes, tables, footnotes, and link/image syntax.
 - Translate visible link text and image alt text; do NOT alter URLs.
-- Code blocks: do not translate identifiers, but DO translate Chinese comments inside code if any.
+- Code blocks and inline code: preserve their entire contents and language markers exactly, including Chinese comments.
 - Do NOT add bold/italic emphasis the source doesn't have.
 - Do NOT add a translator's note, preface, "Translation:" labels, or meta commentary.
 
@@ -502,7 +513,7 @@ CHUNK_SYSTEM_PROMPT = """You are translating ONE chunk of a longer Chinese blog 
 - "Vibe Coding" → keep as "vibe coding" (Karpathy's term, NEVER a company name)
 
 # FAMILY NAMES (use exactly)
-Wife: Yanbing (延冰); kids: Elim (以琳, elder daughter, born 2009/2010), Anran (安然, son), and the younger daughter born 2023 (keep the source spelling: Esther or Eather). 以琳 is never Eather/Esther; do not equate 以琳 with Linda.
+Wife: Yanbing (延冰); kids: Linda when named in the source, Anran (安然), Elim (以琳, elder daughter born 2009/2010). The youngest daughter (born 2023) is Esther / Eather: keep the spelling used in that source. Do not merge these names.
 
 # BIBLE QUOTES
 If a verse is quoted (often with 和合本/CUV citation), use the NIV/ESV English text verbatim — DO NOT paraphrase. For allusions in body prose, use the canonical English fragment (e.g., 长阔高深 → "wide and long and high and deep" / Eph 3:18).
@@ -516,12 +527,52 @@ If a verse is quoted (often with 和合本/CUV citation), use the NIV/ESV Englis
 Return ONLY a JSON object: {"body": string} — translated Markdown for this chunk, no framing text."""
 
 
-def _build_user_message(title: str, tags: list, body_text: str) -> str:
+def translation_prompt(lang: str, *, chunk: bool = False) -> str:
+    if lang == "en":
+        base = CHUNK_SYSTEM_PROMPT if chunk else SYSTEM_PROMPT
+        return base + "\nUse natural adult conversational B2 English. Preserve all meaning and nuance.\n" + (
+            "Return the JSON body field only." if chunk else
+            "Return one translated tag per source tag in source order (do not deduplicate; the writer handles that). Also return fields containing summary, description, eyebrow and linkTitle: translate the supplied visible frontmatter; use empty strings for absent fields. Keep eyebrow Now as Now."
+        )
+    import l10n
+    glossary = l10n.load_glossary()
+    names = {"ko": "Korean", "de": "German", "fr": "French"}
+    conventions = {
+        "ko": "Use -다체 and first-person 나; do not add honorifics or an English narrator.",
+        "de": "Use natural conversational written German and lowercase du. Use German quotation marks.",
+        "fr": "Use natural conversational written French and vous. Use French quotation marks and punctuation spacing.",
+    }
+    terms = {
+        term: {"translation": entry[lang], "note": entry.get("note", "")}
+        for term, entry in glossary.get("terms", {}).items() if lang in entry
+    }
+    return (
+        f"Translate directly from the Chinese source into {names[lang]}. "
+        "The author is Diff, a Christian designer and indie developer in Dallas. "
+        "Keep his plain, personal, first-person voice, rhetorical questions, repetition and self-deprecation. "
+        "Do not summarize, embellish, add facts, remove doubts, or weaken or intensify faith statements. "
+        "Keep numbers, dates, names, URLs, email addresses, code and all Markdown structure intact. Preserve paragraph boundaries, list item counts, blockquote lines and hard line breaks exactly. "
+        "Translate visible link text and image alt text. Preserve empty alt text, hard breaks, footnotes, shortcodes and raw HTML. "
+        "Translate ordinary English prose/headings embedded in the source, while retaining brands, code, intentional short English phrases and bilingual originals with a Chinese counterpart. "
+        "Never invent a Bible version, citation, translator note, introduction or conclusion. "
+        + conventions[lang] + "\n"
+        "GLOSSARY (including author-approved names and faith terminology):\n"
+        + json.dumps(terms, ensure_ascii=False) + "\n"
+        + ("Return ONLY JSON {body: string} for this chunk, with no framing. Preserve paragraph boundaries."
+           if chunk else
+           "Return ONLY JSON with title, body, tags, slug and fields. Translate title and body fully. "
+           "Return one translated tag per source tag, in source order. Slug must be ASCII kebab-case. "
+           "In fields translate supplied summary, description, eyebrow and linkTitle; return empty strings for absent fields. Keep eyebrow Now as Now.")
+    )
+
+
+def _build_user_message(title: str, tags: list, body_text: str, metadata: dict | None = None) -> str:
     tags_repr = json.dumps(tags or [], ensure_ascii=False)
     return (
         "Translate this blog post.\n\n"
         f"TITLE: {title}\n"
         f"TAGS: {tags_repr}\n"
+        f"VISIBLE_FRONTMATTER: {json.dumps(metadata or {}, ensure_ascii=False)}\n"
         "BODY:\n"
         "<<<BODY_START>>>\n"
         f"{body_text}\n"
@@ -603,14 +654,14 @@ def _chat_with_retries(client, system_prompt: str, user_content: str,
 
 
 def call_openai(client, title: str, tags: list, body_text: str,
-                model: str = OPENAI_MODEL) -> dict:
+                model: str = OPENAI_MODEL, lang: str = "en", metadata: dict | None = None) -> dict:
     """Call OpenAI with retries; return parsed JSON dict.
 
     Raises TruncatedResponseError if the model's response was cut off."""
     content = _chat_with_retries(
         client,
-        SYSTEM_PROMPT,
-        _build_user_message(title, tags, body_text),
+        translation_prompt(lang),
+        _build_user_message(title, tags, body_text, metadata),
         POST_SCHEMA,
         "post_translation",
         model=model,
@@ -619,7 +670,7 @@ def call_openai(client, title: str, tags: list, body_text: str,
 
 
 def call_openai_chunk(client, body_chunk: str,
-                      model: str = OPENAI_MODEL) -> str:
+                      model: str = OPENAI_MODEL, lang: str = "en") -> str:
     """Translate a single body chunk. Returns translated Markdown text.
 
     Raises TruncatedResponseError if the chunk's response was cut off."""
@@ -631,7 +682,7 @@ def call_openai_chunk(client, body_chunk: str,
         "<<<CHUNK_END>>>\n"
     )
     content = _chat_with_retries(
-        client, CHUNK_SYSTEM_PROMPT, user_content, CHUNK_SCHEMA, "chunk_translation",
+        client, translation_prompt(lang, chunk=True), user_content, CHUNK_SCHEMA, "chunk_translation",
         model=model,
     )
     data = json.loads(content)
@@ -701,6 +752,8 @@ def existing_en_slugs(exclude: Path | None = None) -> set[str]:
     matter, optionally excluding one path (the file we're about to write)."""
     slugs: set[str] = set()
     for en_path in discover_translations():
+        if not en_path.name.endswith(".en.md"):
+            continue
         if exclude is not None and en_path.resolve() == exclude.resolve():
             continue
         en_doc = parse_doc(en_path)
@@ -738,31 +791,51 @@ class Counts:
     failed_files: list = field(default_factory=list)
 
 
-def needs_translation(source_doc: ParsedDoc, en_path: Path) -> tuple[bool, str]:
-    """Return (needs, reason)."""
-    if not en_path.exists():
-        return True, "no english output yet"
-    en_doc = parse_doc(en_path)
-    if en_doc is None:
-        return True, "english output unparseable; will regenerate"
-    body_hash = body_sha256(source_doc.body)
-    en_hash = en_doc.front_matter.get("source_hash")
-    if en_hash != body_hash:
-        return True, f"body hash changed ({en_hash} != {body_hash})"
+def metadata_sha256(doc: ParsedDoc) -> str:
+    # Body hashing stays compatible with the existing Claude-produced files.
+    metadata = {k: v for k, v in doc.front_matter.items()
+                if k not in {"source_hash", "source_metadata_hash", "review_status", "translated_from"}}
+    fm_match = FRONT_MATTER_RE.match(doc.raw)
+    date_line = re.search(r"(?m)^date:.*$", fm_match.group(1).decode("utf-8"))
+    metadata["__source_date_line__"] = date_line.group(0).rstrip("\r") if date_line else None
+    return hashlib.sha256(
+        json.dumps(metadata, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+
+
+def needs_translation(source_doc: ParsedDoc, output: Path, *, refresh_legacy: bool = False) -> tuple[bool, str]:
+    if not output.exists():
+        return True, "no output yet"
+    translated = parse_doc(output)
+    if translated is None or (source_doc.body.strip() and not translated.body.strip()):
+        return True, "output missing or unparseable"
+    if translated.front_matter.get("source_hash") != body_sha256(source_doc.body):
+        return True, "source body changed"
+    if translated.front_matter.get("translationKey") != source_doc.front_matter.get("translationKey"):
+        return True, "translationKey changed"
+    old_metadata = translated.front_matter.get("source_metadata_hash")
+    if old_metadata is not None:
+        if old_metadata != metadata_sha256(source_doc):
+            return True, "source metadata changed"
+    elif refresh_legacy:
+        # A real source push may change only the title/summary/date. Legacy
+        # body-only hashes cannot prove those values are still current.
+        return True, "changed source has legacy metadata cache"
     return False, "cached"
 
 
+def failed_translation(counts: Counts, rel: Path, lang: str, reason: str) -> None:
+    counts.failed += 1
+    counts.failed_files.append(f"{rel} [{lang}]")
+    logger.error("FAILED  %s [%s]: %s", rel, lang, reason)
+
+
 def process_one(
-    source: Path,
-    client,
-    counts: Counts,
-    dry_run: bool,
-    verbose: bool,
+    source: Path, client, counts: Counts, dry_run: bool, verbose: bool,
+    *, refresh_legacy: bool = False,
 ) -> None:
     rel = source.relative_to(REPO_ROOT)
     if is_translation_output(source):
-        # Defense in depth: a translation must never be fed back in as a
-        # source (that would call the API and write e.g. foo.ko.en.md).
         counts.skipped += 1
         logger.info("SKIP    %s (translation output, not a source)", rel)
         return
@@ -770,14 +843,9 @@ def process_one(
     if doc is None:
         counts.skipped += 1
         return
-
-    en_path = english_path_for(source)
-
-    # Drafts don't get translated. If a previous publish left translations
-    # behind (i.e., the post was un-drafted then re-drafted), remove them so
-    # every language stays in sync with the zh site's published surface.
     if bool(doc.front_matter.get("draft", False)):
-        stale = [p for p in [en_path, *external_translation_paths(source)] if p.exists()]
+        stale = [translation_path_for(source, lang) for lang in TARGET_LANGUAGES]
+        stale = [p for p in stale if p.exists()]
         for path in stale:
             if dry_run:
                 logger.info("WOULD DELETE %s (source is draft)", path.relative_to(REPO_ROOT))
@@ -787,140 +855,202 @@ def process_one(
             counts.deleted += 1
         if not stale:
             counts.skipped += 1
-            if verbose:
-                logger.info("SKIP    %s (draft)", rel)
         return
 
-    needs, reason = needs_translation(doc, en_path)
+    for lang in TARGET_LANGUAGES:
+        try:
+            process_language(source, doc, lang, client, counts, dry_run, verbose, refresh_legacy)
+        except Exception as exc:
+            # Failure in one target never overwrites it or prevents the other
+            # languages from being attempted.
+            failed_translation(counts, rel, lang, str(exc))
+
+
+def process_language(
+    source: Path, doc: ParsedDoc, lang: str, client, counts: Counts,
+    dry_run: bool, verbose: bool, refresh_legacy: bool,
+) -> None:
+    import l10n
+    rel = source.relative_to(REPO_ROOT)
+    output = translation_path_for(source, lang)
+    needs, reason = needs_translation(doc, output, refresh_legacy=refresh_legacy)
     if not needs:
         counts.cached += 1
         if verbose:
-            logger.info("CACHED  %s (%s)", rel, reason)
+            logger.info("CACHED  %s [%s]", rel, lang)
         return
 
+    # Keep the Owner-approved short versions of the two third-party speeches.
+    # A changed registered source needs reviewed author-only excerpts rather
+    # than allowing the general translator to expand it into a full speech.
+    if str(rel) in l10n.load_partial():
+        failed_translation(counts, rel, lang, "registered partial translation needs author-only review; existing output preserved")
+        return
     if verbose:
-        logger.info("TRANSLATE %s (%s)", rel, reason)
-
+        logger.info("TRANSLATE %s [%s] (%s)", rel, lang, reason)
     if dry_run:
-        counts.translated += 1  # report what *would* happen
+        counts.translated += 1
         return
 
     title = str(doc.front_matter.get("title") or source.stem)
     raw_tags = doc.front_matter.get("tags") or []
     if not isinstance(raw_tags, list):
         raw_tags = []
+    metadata = {key: str(doc.front_matter[key]) for key in VISIBLE_FIELDS if key in doc.front_matter}
     body_text = doc.body.decode("utf-8")
 
-    use_chunking = len(body_text) > CHUNK_BODY_THRESHOLD_CHARS
+    def run_translation(model: str) -> dict:
+        if len(body_text) <= CHUNK_BODY_THRESHOLD_CHARS:
+            return call_openai(client, title, raw_tags, body_text, model=model, lang=lang, metadata=metadata)
+        meta = call_openai(client, title, raw_tags, "(Body translated in separate chunks.)",
+                           model=model, lang=lang, metadata=metadata)
+        chunks = split_body_into_chunks(body_text, CHUNK_MAX_CHARS)
+        translated_chunks = [
+            call_openai_chunk(client, chunk, model=model, lang=lang) for chunk in chunks
+        ]
+        return {**meta, "body": "\n\n".join(translated_chunks)}
 
-    def _translate(model: str) -> dict:
-        if use_chunking:
-            chunks = split_body_into_chunks(body_text, CHUNK_MAX_CHARS)
-            total = len(chunks)
-            if verbose:
-                logger.info(
-                    "CHUNKED %s (body=%d chars -> %d chunk(s)) [model=%s]",
-                    rel, len(body_text), total, model,
-                )
-            stub_body = "(See chunked translation below.)"
-            meta = call_openai(client, title, raw_tags, stub_body, model=model)
-            translated_chunks: list[str] = []
-            for i, chunk in enumerate(chunks, start=1):
-                if verbose:
-                    logger.info(
-                        "[CHUNK %d/%d] translating %d chars [model=%s]",
-                        i, total, len(chunk), model,
-                    )
-                translated_chunks.append(call_openai_chunk(client, chunk, model=model))
-            return {
-                "title": meta.get("title", ""),
-                "body": "\n\n".join(translated_chunks),
-                "tags": meta.get("tags", []),
-                "slug": meta.get("slug", ""),
-            }
-        else:
-            return call_openai(client, title, raw_tags, body_text, model=model)
-
-    try:
-        result = _translate(OPENAI_MODEL)
-    except Exception as primary_exc:
-        logger.warning(
-            "FAIL    %s with %s (%s); retrying with %s",
-            rel, OPENAI_MODEL, primary_exc, OPENAI_FALLBACK_MODEL,
-        )
+    result = None
+    errors = []
+    for model in (OPENAI_MODEL, OPENAI_FALLBACK_MODEL):
         try:
-            result = _translate(OPENAI_FALLBACK_MODEL)
-            logger.info("RECOVER %s with %s", rel, OPENAI_FALLBACK_MODEL)
-        except Exception as fallback_exc:
-            logger.error(
-                "FAILED  %s: %s failed (%s); %s also failed (%s)",
-                rel, OPENAI_MODEL, primary_exc, OPENAI_FALLBACK_MODEL, fallback_exc,
-            )
-            counts.failed += 1
-            counts.failed_files.append(rel)
-            return
-
-    en_title = (result.get("title") or "").strip()
-    en_body = result.get("body") or ""
-    en_tags = result.get("tags") or []
-    if not isinstance(en_tags, list):
-        en_tags = []
-    en_tags = [str(t).strip().lower() for t in en_tags if str(t).strip()]
-    slug = normalize_slug(str(result.get("slug") or ""))
-    if not en_title or not en_body or not slug:
-        logger.error(
-            "FAILED  %s: model response missing required fields (title=%r slug=%r body_len=%d)",
-            rel, en_title, slug, len(en_body),
-        )
-        counts.failed += 1
-        counts.failed_files.append(rel)
+            candidate = run_translation(model)
+            fm, body, glossary = prepare_output(source, doc, output, lang, candidate)
+            raw = render_doc(fm, body, doc)
+            if lang != "en":
+                report = l10n.check_file(output, glossary, raw=raw, repo_root=REPO_ROOT)
+                if report.errors:
+                    raise ValueError("; ".join(report.errors))
+                for warning in report.warnings:
+                    logger.warning("REVIEW  %s [%s]: %s", rel, lang, warning)
+            else:
+                # The shared structural checks also apply to the English body.
+                before = l10n.structure(body_text)
+                after = l10n.structure(body.decode("utf-8"))
+                for key in l10n.EXACT_STRUCTURE_KEYS:
+                    if before[key] != after[key]:
+                        raise ValueError(f"{key} differ from source")
+            result = (fm, body)
+            break
+        except Exception as exc:
+            errors.append(f"{model}: {exc}")
+            logger.warning("RETRY   %s [%s] with %s failed: %s", rel, lang, model, exc)
+    if result is None:
+        failed_translation(counts, rel, lang, "; ".join(errors))
         return
+    fm, body = result
+    write_doc(output, fm, body, doc)
+    counts.translated += 1
+    logger.info("WROTE   %s", output.relative_to(REPO_ROOT))
 
-    # Pages have stable, navigation-pointed URLs — force their slug to the
-    # filename stem so /en/about/, /en/now/, /en/projects/, /en/links/ stay
-    # accessible regardless of how the model titles them.
+
+def published_post_slug(source: Path) -> str | None:
+    for lang in TARGET_LANGUAGES:
+        path = translation_path_for(source, lang)
+        doc = parse_doc(path) if path.exists() else None
+        if doc and doc.front_matter.get("slug"):
+            return str(doc.front_matter["slug"])
+    return None
+
+
+def prepare_output(source: Path, doc: ParsedDoc, output: Path, lang: str, result: dict) -> tuple[dict, bytes, dict]:
+    import l10n
+    title = result.get("title")
+    body = result.get("body")
+    slug = result.get("slug")
+    if (not isinstance(title, str) or not title.strip() or not isinstance(body, str)
+            or (doc.body.strip() and not body.strip())):
+        raise ValueError("model response missing title or body")
+    fields = result.get("fields") or {}
+    for key in VISIBLE_FIELDS:
+        if key in doc.front_matter and (
+            not isinstance(fields.get(key), str)
+            or (str(doc.front_matter[key]).strip() and not fields[key].strip())
+        ):
+            raise ValueError(f"model response missing translated {key}")
+        if key in doc.front_matter:
+            source_structure = l10n.structure(str(doc.front_matter[key]))
+            translated_structure = l10n.structure(fields[key])
+            if any(source_structure[k] != translated_structure[k] for k in l10n.EXACT_STRUCTURE_KEYS):
+                raise ValueError(f"translated {key} changed Markdown structure, code or URLs")
+
+    existing = parse_doc(output) if output.exists() else None
     if source.parent.name == "pages":
         slug = source.stem
+    elif (published_slug := published_post_slug(source)):
+        slug = published_slug  # later languages/English recovery share the published route
+    elif lang != "en":
+        # English may fail on the first publish. Other languages must still
+        # finish; use a shared source-path-based slug that remains stable when
+        # English is retried later (never hash mutable article text).
+        slug = "post-" + hashlib.sha256(str(source.relative_to(REPO_ROOT)).encode("utf-8")).hexdigest()[:16]
+    else:
+        if not isinstance(slug, str) or not normalize_slug(slug):
+            raise ValueError("model response missing ASCII slug")
+        slug = disambiguate_slug(normalize_slug(slug), existing_en_slugs(exclude=output))
 
-    # Disambiguate against any existing *.en.md slugs so URLs don't collide.
-    taken = existing_en_slugs(exclude=en_path)
-    final_slug = disambiguate_slug(slug, taken)
-    if final_slug != slug:
-        logger.info(
-            "SLUG    %s: %r already taken, using %r", rel, slug, final_slug,
-        )
-        slug = final_slug
+    raw_tags = doc.front_matter.get("tags") or []
+    if not isinstance(raw_tags, list):
+        raw_tags = []
+    tags = result.get("tags")
+    if not isinstance(tags, list) or any(not isinstance(t, str) or not t.strip() for t in tags):
+        raise ValueError("model response missing translated tags")
+    glossary = copy.deepcopy(l10n.load_glossary())
+    if lang == "en":
+        if len(tags) != len(raw_tags):
+            raise ValueError("English tags require one translated tag per input")
+        tags = list(dict.fromkeys(t.strip().lower() for t in tags))
+    else:
+        mapped = []
+        for i, tag in enumerate(raw_tags):
+            entry = glossary.get("tags", {}).get(str(tag), {})
+            value = entry.get(lang)
+            if not value:
+                if len(tags) != len(raw_tags):
+                    raise ValueError("unknown source tags require one translated tag per input")
+                value = tags[i].strip()
+                glossary.setdefault("tags", {}).setdefault(str(tag), {})[lang] = value
+                logger.warning("REVIEW  new tag %r [%s]: %s (not yet in glossary)", tag, lang, value)
+            if value not in mapped:
+                mapped.append(value)
+        tags = mapped
 
-    body_hash = body_sha256(doc.body)
-
-    en_fm = {
-        "title": en_title,
-        "date": doc.front_matter.get("date"),
-        "draft": bool(doc.front_matter.get("draft", False)),
-        "tags": en_tags,
-        "slug": slug,
-        "source_hash": body_hash,
+    fm = {
+        "title": title.strip(), "date": doc.front_matter.get("date"),
+        "draft": False, "tags": tags, "slug": slug,
+        "source_hash": body_sha256(doc.body),
+        "source_metadata_hash": metadata_sha256(doc),
+        "translated_from": "zh-cn", "review_status": "needs-human-review",
     }
-    # Preserve any source frontmatter keys we don't explicitly handle
-    # (e.g., eyebrow / summary on pages/) so the en file stays in sync.
-    # Note: untranslated text values (like a Chinese summary) will appear
-    # verbatim in the en frontmatter — visible bug, easy to spot/fix later.
-    handled = {"title", "date", "draft", "tags", "slug", "source_hash"}
-    for src_key, src_val in doc.front_matter.items():
-        if src_key not in handled and src_val is not None:
-            en_fm[src_key] = src_val
-    # Drop None values (e.g. missing date).
-    en_fm = {k: v for k, v in en_fm.items() if v is not None}
+    blocked = set(fm) | set(VISIBLE_FIELDS) | {"aliases", "url", "lang", "language"}
+    for key, value in doc.front_matter.items():
+        if key not in blocked and value is not None:
+            fm[key] = value
+    for key in VISIBLE_FIELDS:
+        if key in doc.front_matter:
+            fm[key] = "Now" if key == "eyebrow" and doc.front_matter[key] == "Now" else fields[key]
+    # Existing English-owned redirects remain valid; never copy Chinese aliases.
+    if lang == "en" and existing and existing.front_matter.get("aliases"):
+        fm["aliases"] = existing.front_matter["aliases"]
+    fm = {key: value for key, value in fm.items() if value is not None}
+    return fm, ("\n" + body.strip("\n") + "\n").encode("utf-8"), glossary
 
-    en_body_bytes = en_body.encode("utf-8")
-    if not en_body_bytes.startswith(b"\n"):
-        en_body_bytes = b"\n" + en_body_bytes
-    if not en_body_bytes.endswith(b"\n"):
-        en_body_bytes = en_body_bytes + b"\n"
-    write_doc(en_path, en_fm, en_body_bytes)
-    logger.info("WROTE   %s", en_path.relative_to(REPO_ROOT))
 
-    counts.translated += 1
+class LazyOpenAI:
+    """Cached-only and empty runs do not need credentials or create a client."""
+    def __init__(self) -> None:
+        self._client = None
+
+    @property
+    def chat(self):
+        if self._client is None:
+            key = os.environ.get("OPENAI_API_KEY")
+            if not key:
+                raise RuntimeError("OPENAI_API_KEY not set")
+            from openai import OpenAI
+            # Retry in _chat_with_retries only; avoid multiplying SDK retries.
+            self._client = OpenAI(api_key=key, max_retries=0)
+        return self._client.chat
 
 
 # --------------------------------------------------------------------------- #
@@ -1050,18 +1180,12 @@ def main(argv: list[str]) -> int:
 
     counts = Counts()
 
-    client = None
-    if not args.dry_run and sources:
-        api_key = os.environ.get("OPENAI_API_KEY")
-        if not api_key:
-            logger.error("OPENAI_API_KEY not set; refusing to run without --dry-run")
-            return 2
-        from openai import OpenAI
-        client = OpenAI(api_key=api_key)
+    client = LazyOpenAI() if not args.dry_run else None
 
     for src in sources:
         try:
-            process_one(src, client, counts, args.dry_run, args.verbose)
+            process_one(src, client, counts, args.dry_run, args.verbose,
+                        refresh_legacy=changed_paths is not None)
         except Exception as exc:  # pragma: no cover - last-resort guard
             counts.failed += 1
             counts.failed_files.append(str(src.name))
@@ -1085,7 +1209,7 @@ def main(argv: list[str]) -> int:
         except OSError as exc:
             logger.warning("could not write failures file %s: %s", failures_path, exc)
 
-    if counts.translated == 0 and counts.cached == 0 and counts.deleted == 0 and counts.failed > 0:
+    if counts.failed > 0:
         return 1
     return 0
 
