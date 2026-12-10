@@ -225,6 +225,90 @@ class AutoTranslationTests(unittest.TestCase):
         self.assertEqual(counts.failed, 4)
         self.assertEqual(before, {p: p.read_bytes() for p in self.outputs(src)})
 
+    def test_copied_chinese_link_summary_retries_fallback_before_saving(self):
+        src = self.source("pages/about.md", "summary: 了解[测试流程](https://example.com/summary)。\n")
+        original = self.read(src)["summary"]
+        def result(*args, **kwargs):
+            value = self.fake_api(*args, **kwargs)
+            value["fields"]["summary"] = (
+                original if kwargs["model"] == translate.OPENAI_MODEL else
+                "Learn about the [test process](https://example.com/summary).")
+            return value
+        self.calls.side_effect = result
+        counts = self.run_source(src)
+        self.assertEqual((counts.translated, counts.failed), (4, 0))
+        self.assertEqual(self.calls.call_count, 8)
+        for path in self.outputs(src):
+            self.assertNotEqual(self.read(path)["summary"], original)
+
+    def test_copied_chinese_metadata_cannot_overwrite_previous_output(self):
+        src = self.source("pages/about.md", "summary: 中文简介\n")
+        self.cached(src)
+        before = {p: p.read_bytes() for p in self.outputs(src)}
+        self.calls.side_effect = lambda *a, **k: {
+            **self.fake_api(*a, **k), "fields": {"summary": "中文简介"}}
+        counts = self.run_source(src, refresh_legacy=True)
+        self.assertEqual((counts.failed, self.calls.call_count), (4, 8))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.outputs(src)})
+
+    def test_current_cache_with_copied_summary_refreshes_only_affected_language(self):
+        src = self.source("pages/about.md", "summary: 中文简介\n")
+        self.run_source(src)
+        broken = self.outputs(src)[-1]
+        doc = translate.parse_doc(broken)
+        doc.front_matter["summary"] = "中文简介"
+        translate.write_doc(broken, doc.front_matter, doc.body)
+        before = {p: p.read_bytes() for p in self.outputs(src)[:-1]}
+        self.calls.reset_mock()
+        counts = self.run_source(src)
+        self.assertEqual((counts.translated, counts.cached), (1, 3))
+        self.assertEqual(self.calls.call_count, 1)
+        self.assertEqual(self.calls.call_args.kwargs["lang"], "fr")
+        self.assertNotEqual(self.read(broken)["summary"], "中文简介")
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+        self.calls.reset_mock()
+        self.assertEqual(self.run_source(src).cached, 4)
+        self.calls.assert_not_called()
+
+    def test_copied_title_and_each_visible_field_are_detected(self):
+        for field in ("title", *translate.VISIBLE_FIELDS):
+            with self.subTest(field=field):
+                self.assertEqual(translate.untranslated_metadata_fields(
+                    {field: "中文内容"}, {field: " 中文内容 \n"}), [field])
+
+    def test_chinese_in_protected_metadata_code_or_urls_is_not_a_leak(self):
+        for summary in ("[Docs](https://example.com/中文)", "[Docs](/资料/)",
+                        "[Docs](../文档.md)", "![Image](/图片.png)",
+                        "[Docs](/版本(v2)/资料/)", r"[Docs \[v2\]](/资料/)",
+                        r"[Docs](/版本\(v2\)/资料/)"):
+            with self.subTest(summary=summary):
+                src = self.source("pages/about.md",
+                    f"summary: '{summary}'\n"
+                    "description: '`print(中文)`'\neyebrow: Now\nlinkTitle: Diff\n")
+                metadata = {key: self.read(src)[key] for key in translate.VISIBLE_FIELDS}
+                self.calls.side_effect = lambda *a, **k: {**self.fake_api(*a, **k), "fields": metadata}
+                self.assertEqual(self.run_source(src, refresh_legacy=True).translated, 4)
+                self.calls.reset_mock()
+                self.assertEqual(self.run_source(src).cached, 4)
+                self.calls.assert_not_called()
+
+    def test_chinese_link_labels_are_still_detected_with_relative_destinations(self):
+        for value in ("[中文标签](/资料/)", "![中文描述](../图片.png)"):
+            with self.subTest(value=value):
+                self.assertEqual(translate.untranslated_metadata_fields(
+                    {"summary": value}, {"summary": value}), ["summary"])
+
+    def test_legacy_chinese_metadata_still_requires_explicit_source_refresh(self):
+        src = self.source("pages/about.md", "summary: 中文简介\n")
+        self.cached(src)
+        for path in self.outputs(src):
+            doc = translate.parse_doc(path)
+            doc.front_matter["summary"] = "中文简介"
+            translate.write_doc(path, doc.front_matter, doc.body)
+        self.assertEqual(self.run_source(src).cached, 4)
+        self.calls.assert_not_called()
+        self.assertEqual(self.run_source(src, refresh_legacy=True).translated, 4)
+
     def test_structural_error_retries_fallback_before_saving(self):
         src = self.source(body="中文[链接](https://example.com)。\n")
         def result(*a, **k):
